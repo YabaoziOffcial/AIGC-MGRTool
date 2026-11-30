@@ -18,6 +18,17 @@
 
 > **关于生成内容**：当前版本内置「演示渲染引擎」，用程序化 SVG 产出电影感分镜静帧与动态预览，让整条链路（报价 → 队列 → 版本 → 交付）在**没有 API Key、没有显卡**的情况下也能完整跑通。真实模型与 ffmpeg 合成在下一批（见 [TODO](TODO.md)）。生成产物会明确标注「演示引擎 / 演示预览」。
 
+## 直接下载（Releases）
+
+不想装 Node？到 [Releases](https://github.com/YabaoziOffcial/AIGC-MGRTool/releases/latest) 下载：
+
+| 产物 | 适用 | 说明 |
+|---|---|---|
+| `xuguang-studio-v0.1.0-win64.zip` | Windows 10 / 11 x64 | 内置 Node 运行时，解压后双击「启动叙光Studio.bat」即用 |
+| `AIGC-MGRTool-v0.1.0-source.zip` | 任意平台 | 源码包，按下方「30 秒跑起来」使用 |
+| `SHA256SUMS.txt` | — | 校验下载文件 |
+
+便携版首次启动会在同目录创建 `data/`，并自动生成示例项目；关闭命令行窗口即停止服务。
 ## 30 秒跑起来
 
 要求：**Node.js ≥ 22.13**（用到内置 `node:sqlite` 与原生 TypeScript 执行）。
@@ -180,6 +191,7 @@ npm run build      # 构建前端
 npm start          # 生产模式（需先 build）
 npm run smoke      # 只读冒烟：检查数据、文件、画布、任务
 npm run typecheck  # TypeScript 全量检查
+pwsh scripts/package-release.ps1 -Version 0.1.0   # 生成 Releases 产物（便携版 + 源码包 + 校验和）
 ```
 
 开发期辅助（可选）：
