@@ -29,6 +29,19 @@ CREATE TABLE IF NOT EXISTS project (
   updated_at           INTEGER NOT NULL
 );
 
+-- ───────────────────────── 角色 ─────────────────────────
+CREATE TABLE IF NOT EXISTS character (
+  id                 TEXT PRIMARY KEY,
+  project_id         TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+  name               TEXT NOT NULL,
+  description        TEXT NOT NULL DEFAULT '',
+  style_prompt       TEXT,
+  canonical_asset_id TEXT,
+  created_at         INTEGER NOT NULL,
+  updated_at         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_character_project ON character(project_id, created_at);
+
 -- ───────────────────────── 素材 ─────────────────────────
 CREATE TABLE IF NOT EXISTS asset (
   id              TEXT PRIMARY KEY,
@@ -43,6 +56,10 @@ CREATE TABLE IF NOT EXISTS asset (
   file_size       INTEGER,
   content_hash    TEXT,
   source          TEXT NOT NULL DEFAULT 'imported',
+  category        TEXT,
+  role            TEXT,
+  character_id    TEXT REFERENCES character(id) ON DELETE SET NULL,
+  is_canonical    INTEGER NOT NULL DEFAULT 0,
   prompt          TEXT,
   negative_prompt TEXT,
   model_key       TEXT,

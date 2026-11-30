@@ -149,11 +149,17 @@ POST /api/chapters/:chapterId/generate
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/projects/:id/tags` | 标签列表 |
-| GET | `/api/projects/:id/assets?kind&q&tag` | 资产列表（含 tags） |
+| GET | `/api/projects/:id/assets?kind&q&tag&category&character_id` | 资产列表（含 tags / 分类 / 角色绑定 / 标准参考） |
 | POST | `/api/projects/:id/assets/upload?name&kind&tags&display_name&prompt` | **raw body** 上传文件；按 hash 去重 |
 | GET | `/api/assets/:assetId` | 详情：标签、被引用分镜、画布版本数 |
-| PATCH | `/api/assets/:assetId` | 名称 / 提示词 / 标签数组 |
+| POST | `/api/projects/:id/assets/generate` | AI 生成资产：`{name,prompt,negative_prompt,category,role,ratio,count,model_key,character_id,client_request_id}`，返回任务与预分配 asset_id |
+| PATCH | `/api/assets/:assetId` | 名称 / 提示词 / 标签数组 / `category` / `role` / `character_id` / `is_canonical` |
 | DELETE | `/api/assets/:assetId?force=1` | 软删；被引用时 409 并返回 usage，需 `force=1` |
+| GET | `/api/projects/:id/characters` | 角色列表：含资产数、标准参考缩略图 |
+| POST | `/api/projects/:id/characters` | `{name,description?,style_prompt?}` 新建角色 |
+| PATCH | `/api/characters/:characterId` | 角色名 / 描述 / 风格词 |
+| DELETE | `/api/characters/:characterId` | 删除角色，解绑资产 |
+| POST | `/api/characters/:characterId/canonical` | `{asset_id}` 设为该角色标准参考（定妆照） |
 
 上传示例：
 

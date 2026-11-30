@@ -34,6 +34,18 @@ export function db(projectId: string): DatabaseSync {
       /* 列已存在 */
     }
   }
+  for (const [column, type] of [
+    ['category', 'TEXT'],
+    ['role', 'TEXT'],
+    ['character_id', 'TEXT'],
+    ['is_canonical', 'INTEGER NOT NULL DEFAULT 0'],
+  ] as const) {
+    try {
+      database.exec(`ALTER TABLE asset ADD COLUMN ${column} ${type}`);
+    } catch {
+      /* 列已存在 */
+    }
+  }
   const current = Number((database.prepare('PRAGMA user_version').get() as { user_version?: number })?.user_version ?? 0);
   if (current < SCHEMA_VERSION) {
     database

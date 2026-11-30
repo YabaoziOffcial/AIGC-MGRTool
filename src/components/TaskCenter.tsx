@@ -95,6 +95,8 @@ export function TaskCenter() {
       navigate(projectPath(task.project_id, 'canvas', { canvas: task.target_canvas_id, node: task.target_id }));
     } else if (task.target_type === 'shot') {
       navigate(projectPath(task.project_id, 'storyboard', { chapter: task.target_chapter_id ?? null, shot: task.target_id }));
+    } else if (task.target_type === 'asset') {
+      navigate(projectPath(task.project_id, 'assets'));
     } else {
       navigate(projectPath(task.project_id, 'overview'));
     }

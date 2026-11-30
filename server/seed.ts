@@ -299,11 +299,12 @@ export function seedDemoContent(projectId: string): void {
     });
     writeFile(spec.file, svg);
     const bytes = Buffer.byteLength(svg, 'utf8');
+    const category = spec.role === '角色' ? 'character' : spec.role === '场景' ? 'scene' : spec.role === '道具' ? 'prop' : 'other';
     run(
       database,
       `INSERT INTO asset (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash,
-        source, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'generated', ?, NULL, ?, ?, NULL, 'active', ?, ?)`,
+        source, category, role, character_id, is_canonical, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 'generated', ?, ?, NULL, 0, ?, NULL, ?, ?, NULL, 'active', ?, ?)`,
       id,
       projectId,
       spec.kind,
@@ -314,6 +315,8 @@ export function seedDemoContent(projectId: string): void {
       spec.ratio === '16:9' ? 720 : spec.ratio === '9:16' ? 1280 : 900,
       bytes,
       `seed-${seed}`,
+      category,
+      spec.role,
       spec.prompt,
       DEMO_MODEL.image,
       JSON.stringify({ seed, style, demo: true }),
@@ -324,6 +327,27 @@ export function seedDemoContent(projectId: string): void {
     if (tagId) run(database, 'INSERT OR IGNORE INTO asset_tag (asset_id, tag_id) VALUES (?, ?)', id, tagId);
     assetIds.set(spec.key, id);
   });
+
+  /* 示例角色：定妆照 = 各自的标准参考 */
+  for (const name of ['林见夏', '陈默']) {
+    const spec = ASSET_SPECS.find((item) => item.name === name);
+    const assetId = spec ? assetIds.get(spec.key) : null;
+    if (!assetId) continue;
+    const characterId = uid('chr_');
+    run(
+      database,
+      'INSERT INTO character (id, project_id, name, description, style_prompt, canonical_asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      characterId,
+      projectId,
+      name,
+      name === '林见夏' ? '27 岁，黑长直，冷白皮，克制、疏离，常穿深色风衣' : '32 岁，短发，胡茬，沉默寡言，旧风衣',
+      '雨夜霓虹，冷调高对比，35mm 胶片质感',
+      assetId,
+      baseTime,
+      baseTime,
+    );
+    run(database, 'UPDATE asset SET character_id = ?, is_canonical = 1 WHERE id = ?', characterId, assetId);
+  }
   run(database, 'UPDATE project SET cover_path = ? WHERE id = ?', 'assets/demo/alley-night.svg', projectId);
 
   /* ── 剧集 ── */

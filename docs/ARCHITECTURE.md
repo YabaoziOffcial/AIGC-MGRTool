@@ -78,7 +78,8 @@ project ─< chapter ─< shot ─< shot_version
    ├─< canvas ─< node ─< node_version
    │              └─< edge / node_group
    ├─< task (target_type + target_id 指向 shot / node / asset)
-   ├─< asset
+   ├─< character ── canonical_asset_id ─> asset
+   ├─< asset（category / role / character_id / is_canonical）
    └─< delivery
 ```
 

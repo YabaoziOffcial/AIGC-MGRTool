@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
+import crypto from 'node:crypto';
 import type { CameraSpec, GenMode, Task, TaskErrorCode, TaskStatus, TaskView, AspectRatio, TaskCounts } from '../shared/types.ts';
 import { MODELS, DEMO_MODEL, ASPECT_RATIOS } from '../shared/constants.ts';
 import { projectDir, toPosix, ensureProjectDirs } from './config.ts';
 import { all, db, get, getProjectRow, listProjectIds, readAppSettings, run } from './db.ts';
 import { publish } from './events.ts';
 import { renderScene } from './render.ts';
-import { mediaReady, pixelSize, rasterizeSvg, makeKenBurnsClip, probeVideo, extractFrame, makeThumbnail } from './media.ts';
+import { mediaReady, pixelSize, rasterizeSvg, makeKenBurnsClip, probeVideo, extractFrame, makeThumbnail, imageMeta } from './media.ts';
 import { AdapterError, resolveModelAdapter } from './model-config.ts';
 import type { ModelAdapter } from './model-adapters.ts';
 import { now, safeJson, uid, clamp } from './util.ts';
@@ -161,6 +162,9 @@ export function toTaskView(projectId: string, projectName: string, task: Task): 
       if (row) {
         targetLabel = row.name;
         thumb = row.thumb_path;
+      } else {
+        const pending = safeJson<{ asset_name?: string; category?: string }>(task.params_json, {});
+        targetLabel = pending.asset_name ?? (pending.category === 'character' ? '角色定妆照' : '资产生成');
       }
     }
   } catch {
@@ -634,6 +638,144 @@ async function finalizeWithAdapter(
   }
 }
 
+async function finalizeAssetTask(projectId: string, task: Task, params: Record<string, unknown>): Promise<void> {
+  const database = db(projectId);
+  const assetId = task.target_id;
+  const ratio = String(params.ratio ?? '16:9') as AspectRatio;
+  const size = pixelSize(ratio);
+  const seed = Number(params.seed ?? Math.floor(Math.random() * 900000) + 1000);
+  const prompt = String(params.prompt ?? '');
+  const category = String(params.category ?? 'other');
+  const name = String(params.asset_name ?? 'AI 生成素材');
+  const adapter = resolveModelAdapter(params.model_key ? String(params.model_key) : null);
+  const datePart = new Date().toISOString().slice(0, 10);
+  const onStage = (stage: string, progress: number) => {
+    run(database, 'UPDATE task SET stage = ?, progress = ? WHERE id = ?', stage, Math.min(0.95, Math.max(0.05, progress)), task.id);
+    publish({ type: 'task', project_id: projectId, task_id: task.id });
+  };
+
+  try {
+    let data: Buffer;
+    let ext = 'png';
+    let demo = true;
+    let adapterMeta: Record<string, unknown> | null = null;
+
+    if (adapter) {
+      onStage('提交真实图片模型', 0.4);
+      const result = await adapter.generate(
+        {
+          kind: 'image',
+          prompt,
+          negativePrompt: params.negative_prompt ? String(params.negative_prompt) : undefined,
+          width: size.w,
+          height: size.h,
+          ratio,
+          seed,
+          durationSec: 0,
+          firstFrame: null,
+        },
+        onStage,
+      );
+      if (/^(mp4|webm|mov|m4v)$/i.test(result.ext)) throw new AdapterError('PARAM', '资产图片任务返回了视频，请检查适配器配置');
+      data = result.data;
+      ext = result.ext || 'png';
+      demo = false;
+      adapterMeta = result.meta;
+    } else {
+      onStage('演示渲染资产', 0.5);
+      const categoryLabel = category === 'character' ? '角色定妆' : category === 'scene' ? '场景设定' : category === 'prop' ? '道具设定' : '素材';
+      const svg = renderScene({
+        prompt,
+        ratio,
+        seed,
+        styleId: params.style_id ? String(params.style_id) : studioStyle(projectId),
+        animated: false,
+        label: `DEMO · ${categoryLabel}`,
+      });
+      const tmpAbs = absProjectFile(projectId, `assets/generated/.tmp-${assetId}.png`);
+      await rasterizeSvg(svg, tmpAbs, size.w, size.h);
+      data = fs.readFileSync(tmpAbs);
+      fs.rmSync(tmpAbs, { force: true });
+      ext = 'png';
+    }
+
+    const fileRel = `assets/generated/${datePart}/${assetId}.${ext}`;
+    writeProjectBuffer(projectId, fileRel, data);
+    const thumbRel = `thumbs/${assetId}.jpg`;
+    try {
+      await makeThumbnail(absProjectFile(projectId, fileRel), absProjectFile(projectId, thumbRel));
+    } catch {
+      /* 缩略图失败时用原图 */
+    }
+    let width = size.w;
+    let height = size.h;
+    try {
+      const info = await imageMeta(absProjectFile(projectId, fileRel));
+      if (info.width && info.height) {
+        width = info.width;
+        height = info.height;
+      }
+    } catch {
+      /* ignore */
+    }
+    const digest = crypto.createHash('sha1').update(data).digest('hex');
+    let isCanonical = 0;
+    const characterId = params.character_id ? String(params.character_id) : null;
+    if (characterId) {
+      const character = get<{ id: string; canonical_asset_id: string | null }>(database, 'SELECT id, canonical_asset_id FROM character WHERE id = ?', characterId);
+      if (character && !character.canonical_asset_id) {
+        isCanonical = 1;
+        run(database, 'UPDATE character SET canonical_asset_id = ?, updated_at = ? WHERE id = ?', assetId, now(), characterId);
+      }
+    }
+    onStage('写入资产库', 0.95);
+    run(
+      database,
+      `INSERT OR REPLACE INTO asset
+        (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash, source,
+         category, role, character_id, is_canonical, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
+       VALUES (?, ?, 'image', ?, ?, ?, ?, ?, NULL, ?, ?, 'generated', ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'active', ?, ?)`,
+      assetId,
+      projectId,
+      name,
+      fileRel,
+      thumbRel,
+      width,
+      height,
+      data.length,
+      digest,
+      category,
+      params.role ? String(params.role) : null,
+      characterId,
+      isCanonical,
+      prompt,
+      params.negative_prompt ? String(params.negative_prompt) : null,
+      params.model_key ? String(params.model_key) : null,
+      JSON.stringify({ ...params, demo, real: !demo, seed, frozen_at: now(), adapter: adapterMeta }),
+      now(),
+      now(),
+    );
+    publish({ type: 'asset', project_id: projectId, asset_id: assetId });
+    run(
+      database,
+      "UPDATE task SET status = 'done', progress = 1, stage = '完成', error_code = NULL, error_msg = NULL, finished_at = ? WHERE id = ?",
+      now(),
+      task.id,
+    );
+    publish({ type: 'task', project_id: projectId, task_id: task.id });
+    publish({
+      type: 'toast',
+      project_id: projectId,
+      tone: 'ok',
+      message: demo ? `已生成「${name}」（演示引擎）` : `已生成「${name}」（${adapter?.label}）`,
+    });
+  } catch (err) {
+    const code = err instanceof AdapterError ? err.code : 'NETWORK';
+    console.error('[asset] 资产生成失败', err);
+    failTask(projectId, task, code, `资产生成失败：${(err as Error).message}`);
+  }
+}
+
 async function finalizeTask(projectId: string, task: Task): Promise<void> {
   const database = db(projectId);
   const params = safeJson<ShotParams & NodeParams>(task.params_json, {} as ShotParams & NodeParams);
@@ -646,10 +788,14 @@ async function finalizeTask(projectId: string, task: Task): Promise<void> {
   }
   if (task.type === 'image_gen' || task.type === 'video_gen') {
     const adapter = resolveModelAdapter(params.model_key);
-    if (adapter) {
+    if (adapter && task.target_type !== 'asset') {
       await finalizeWithAdapter(projectId, task, params, adapter);
       return;
     }
+  }
+  if (task.target_type === 'asset') {
+    await finalizeAssetTask(projectId, task, params as unknown as Record<string, unknown>);
+    return;
   }
   const prompt = params.prompt || '';
   const failureMarker = /\[fail:(PARAM|MODERATION|NETWORK|QUOTA)\]/i.exec(prompt);

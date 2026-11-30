@@ -1,13 +1,15 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Asset, AssetDetail, AssetUsage, Tag } from '../../shared/types.ts';
+import type { Asset, AssetDetail, AssetUsage, Character, CharacterSummary, Tag } from '../../shared/types.ts';
+import { ASPECT_RATIOS, DEMO_MODEL, MODELS } from '../../shared/constants.ts';
 import { ensureProjectDirs, projectDir, toPosix } from '../config.ts';
 import { extractFrame, imageMeta, makeThumbnail, mediaReady, probeVideo } from '../media.ts';
-import { all, db, get, listProjectIds, run, updateProjectJson } from '../db.ts';
+import { all, db, get, getProjectRow, listProjectIds, run, updateProjectJson } from '../db.ts';
 import { delRoute, getRoute, patchRoute, postRoute } from '../http.ts';
 import { publish } from '../events.ts';
 import { ApiError, badRequest, fileSize, hashText, now, uid } from '../util.ts';
+import { enqueueTask } from '../tasks.ts';
 
 const ALLOWED_EXT: Record<string, { kind: Asset['kind']; mime: string }> = {
   '.png': { kind: 'image', mime: 'image/png' },
@@ -34,6 +36,38 @@ function findAsset(assetId: string): { projectId: string; asset: Asset } {
     }
   }
   throw new ApiError(404, 'NOT_FOUND', '素材不存在');
+}
+
+const ASSET_CATEGORIES = ['character', 'scene', 'prop', 'style', 'other'] as const;
+
+function findCharacter(characterId: string): { projectId: string; character: Character } {
+  for (const projectId of listProjectIds()) {
+    try {
+      const row = get<Character>(db(projectId), 'SELECT * FROM character WHERE id = ?', characterId);
+      if (row) return { projectId, character: row };
+    } catch {
+      /* skip */
+    }
+  }
+  throw new ApiError(404, 'NOT_FOUND', '角色不存在');
+}
+
+function charactersOf(projectId: string): CharacterSummary[] {
+  const database = db(projectId);
+  return all<Character>(database, 'SELECT * FROM character WHERE project_id = ? ORDER BY created_at', projectId).map((character) => {
+    const count = Number(
+      get<{ n: number }>(
+        database,
+        "SELECT COUNT(*) AS n FROM asset WHERE project_id = ? AND character_id = ? AND status = 'active'",
+        projectId,
+        character.id,
+      )?.n ?? 0,
+    );
+    const canonical = character.canonical_asset_id
+      ? (get<Asset>(database, "SELECT * FROM asset WHERE id = ? AND status = 'active'", character.canonical_asset_id) ?? null)
+      : null;
+    return { ...character, asset_count: count, canonical_asset: canonical };
+  });
 }
 
 function tagsOf(projectId: string, assetId: string): Tag[] {
@@ -107,12 +141,168 @@ export function registerAssetRoutes(): void {
       clauses.push('EXISTS (SELECT 1 FROM asset_tag at JOIN tag t ON t.id = at.tag_id WHERE at.asset_id = a.id AND t.name = ?)');
       values.push(tag);
     }
+    const category = url.searchParams.get('category');
+    if (category && category !== 'all') {
+      clauses.push('a.category = ?');
+      values.push(category);
+    }
+    const characterId = url.searchParams.get('character_id');
+    if (characterId) {
+      clauses.push('a.character_id = ?');
+      values.push(characterId);
+    }
     const rows = all<Asset>(
       db(params.id),
       `SELECT a.* FROM asset a WHERE ${clauses.join(' AND ')} ORDER BY a.created_at DESC LIMIT 400`,
       ...values,
     );
     return withTags(params.id, rows);
+  });
+
+  /* ── 角色（定妆照 / 标准参考） ── */
+  getRoute('/api/projects/:id/characters', ({ params }) => charactersOf(params.id));
+
+  postRoute('/api/projects/:id/characters', ({ params, body }) => {
+    const input = (body ?? {}) as { name?: string; description?: string; style_prompt?: string };
+    const name = String(input.name ?? '').trim();
+    if (!name) throw badRequest('角色名不能为空', 'name');
+    const database = db(params.id);
+    const id = uid('chr_');
+    const t = now();
+    run(
+      database,
+      'INSERT INTO character (id, project_id, name, description, style_prompt, canonical_asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
+      id,
+      params.id,
+      name.slice(0, 40),
+      String(input.description ?? '').slice(0, 500),
+      input.style_prompt ? String(input.style_prompt).slice(0, 500) : null,
+      t,
+      t,
+    );
+    updateProjectJson(params.id);
+    publish({ type: 'project', project_id: params.id });
+    return charactersOf(params.id).find((item) => item.id === id);
+  });
+
+  patchRoute('/api/characters/:characterId', ({ params, body }) => {
+    const { projectId, character } = findCharacter(params.characterId);
+    const input = (body ?? {}) as { name?: string; description?: string; style_prompt?: string };
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    if (input.name !== undefined) {
+      const name = String(input.name).trim();
+      if (!name) throw badRequest('角色名不能为空', 'name');
+      sets.push('name = ?');
+      values.push(name.slice(0, 40));
+    }
+    if (input.description !== undefined) {
+      sets.push('description = ?');
+      values.push(String(input.description).slice(0, 500));
+    }
+    if (input.style_prompt !== undefined) {
+      sets.push('style_prompt = ?');
+      values.push(input.style_prompt ? String(input.style_prompt).slice(0, 500) : null);
+    }
+    if (sets.length) {
+      sets.push('updated_at = ?');
+      values.push(now());
+      run(db(projectId), `UPDATE character SET ${sets.join(', ')} WHERE id = ?`, ...values, character.id);
+    }
+    updateProjectJson(projectId);
+    return charactersOf(projectId).find((item) => item.id === character.id);
+  });
+
+  delRoute('/api/characters/:characterId', ({ params }) => {
+    const { projectId, character } = findCharacter(params.characterId);
+    const database = db(projectId);
+    run(database, 'UPDATE asset SET character_id = NULL, is_canonical = 0 WHERE character_id = ?', character.id);
+    run(database, 'DELETE FROM character WHERE id = ?', character.id);
+    updateProjectJson(projectId);
+    publish({ type: 'asset', project_id: projectId, asset_id: '' });
+    return { ok: true };
+  });
+
+  postRoute('/api/characters/:characterId/canonical', ({ params, body }) => {
+    const { projectId, character } = findCharacter(params.characterId);
+    const input = (body ?? {}) as { asset_id?: string };
+    if (!input.asset_id) throw badRequest('缺少 asset_id', 'asset_id');
+    const database = db(projectId);
+    const asset = get<Asset>(database, "SELECT * FROM asset WHERE id = ? AND project_id = ? AND status = 'active'", input.asset_id, projectId);
+    if (!asset) throw new ApiError(404, 'NOT_FOUND', '素材不存在');
+    if (asset.kind !== 'image') throw badRequest('只有图片可以作为定妆照 / 标准参考', 'asset_id');
+    run(database, 'UPDATE asset SET is_canonical = 0 WHERE character_id = ?', character.id);
+    run(database, "UPDATE asset SET is_canonical = 1, character_id = ?, updated_at = ? WHERE id = ?", character.id, now(), asset.id);
+    run(database, 'UPDATE character SET canonical_asset_id = ?, updated_at = ? WHERE id = ?', asset.id, now(), character.id);
+    publish({ type: 'asset', project_id: projectId, asset_id: asset.id });
+    return charactersOf(projectId).find((item) => item.id === character.id);
+  });
+
+  postRoute('/api/projects/:id/assets/generate', ({ params, body }) => {
+    const project = getProjectRow(params.id);
+    if (!project) throw new ApiError(404, 'NOT_FOUND', '项目不存在');
+    const input = (body ?? {}) as {
+      name?: string;
+      prompt?: string;
+      negative_prompt?: string;
+      category?: string;
+      role?: string;
+      ratio?: string;
+      count?: number;
+      model_key?: string;
+      style_id?: string;
+      character_id?: string;
+      client_request_id?: string;
+      tags?: string[];
+    };
+    const prompt = String(input.prompt ?? '').trim();
+    if (!prompt) throw badRequest('提示词不能为空', 'prompt');
+    const count = Math.max(1, Math.min(4, Number(input.count ?? 1)));
+    const ratio = ASPECT_RATIOS.some((item) => item.key === input.ratio) ? input.ratio! : '16:9';
+    const category = ASSET_CATEGORIES.includes(input.category as never) ? input.category! : 'other';
+    const modelKey = String(input.model_key ?? project.default_image_model ?? DEMO_MODEL.image);
+    const model = MODELS.find((item) => item.key === modelKey);
+    if (!model || model.kind !== 'image') throw badRequest('资产生成只支持图片模型', 'model_key');
+    let character: Character | null = null;
+    if (input.character_id) {
+      try {
+        character = findCharacter(input.character_id).character;
+        if (character.project_id !== params.id) character = null;
+      } catch {
+        character = null;
+      }
+    }
+    const name = String(input.name ?? '').trim() || (category === 'character' ? '角色定妆照' : category === 'scene' ? '场景设定' : category === 'prop' ? '道具设定' : 'AI 生成素材');
+    const tasks: { task_id: string; asset_id: string }[] = [];
+    for (let index = 0; index < count; index++) {
+      const assetId = uid('ast_');
+      const seed = Math.floor(Math.random() * 900000) + 1000;
+      const paramsJson = {
+        asset_name: count > 1 ? `${name} #${index + 1}` : name,
+        prompt,
+        negative_prompt: input.negative_prompt ?? '',
+        category,
+        role: input.role ?? null,
+        ratio,
+        seed,
+        model_key: modelKey,
+        style_id: input.style_id ?? null,
+        character_id: character?.id ?? null,
+        character_name: character?.name ?? null,
+        tags: Array.isArray(input.tags) ? input.tags.slice(0, 8) : [],
+        variant_index: index,
+      };
+      const { task } = enqueueTask({
+        projectId: params.id,
+        type: 'image_gen',
+        targetType: 'asset',
+        targetId: assetId,
+        params: paramsJson,
+        clientRequestId: input.client_request_id ? `${input.client_request_id}:${index}` : null,
+      });
+      tasks.push({ task_id: task.id, asset_id: assetId });
+    }
+    return { tasks, count, name, model_key: modelKey };
   });
 
   postRoute('/api/projects/:id/assets/upload', async ({ params, url, rawBody, req }) => {
@@ -215,7 +405,15 @@ export function registerAssetRoutes(): void {
 
   patchRoute('/api/assets/:assetId', ({ params, body }) => {
     const { projectId, asset } = findAsset(params.assetId);
-    const input = (body ?? {}) as { name?: string; prompt?: string; tags?: string[] };
+    const input = (body ?? {}) as {
+      name?: string;
+      prompt?: string;
+      tags?: string[];
+      category?: string | null;
+      role?: string | null;
+      character_id?: string | null;
+      is_canonical?: boolean;
+    };
     const database = db(projectId);
     const sets: string[] = [];
     const values: unknown[] = [];
@@ -228,6 +426,42 @@ export function registerAssetRoutes(): void {
     if (input.prompt !== undefined) {
       sets.push('prompt = ?');
       values.push(String(input.prompt));
+    }
+    if (input.category !== undefined) {
+      if (input.category !== null && !ASSET_CATEGORIES.includes(input.category as never)) throw badRequest('未知资产分类', 'category');
+      sets.push('category = ?');
+      values.push(input.category);
+    }
+    if (input.role !== undefined) {
+      sets.push('role = ?');
+      values.push(input.role ? String(input.role).slice(0, 40) : null);
+    }
+    if (input.character_id !== undefined) {
+      if (input.character_id) {
+        findCharacter(input.character_id);
+      }
+      sets.push('character_id = ?');
+      values.push(input.character_id || null);
+      if (!input.character_id) {
+        sets.push('is_canonical = 0');
+      }
+    }
+    if (input.is_canonical === true) {
+      const characterId = input.character_id || asset.character_id;
+      if (!characterId) throw badRequest('先绑定角色，再设为标准参考', 'character_id');
+      if (asset.kind !== 'image') throw badRequest('只有图片可以设为标准参考', 'is_canonical');
+      run(database, 'UPDATE asset SET is_canonical = 0 WHERE character_id = ?', characterId);
+      run(database, 'UPDATE character SET canonical_asset_id = ?, updated_at = ? WHERE id = ?', asset.id, now(), characterId);
+      sets.push('is_canonical = 1');
+      if (!sets.includes('character_id = ?')) {
+        sets.push('character_id = ?');
+        values.push(characterId);
+      }
+    } else if (input.is_canonical === false) {
+      sets.push('is_canonical = 0');
+      if (asset.character_id) {
+        run(database, 'UPDATE character SET canonical_asset_id = NULL, updated_at = ? WHERE id = ? AND canonical_asset_id = ?', now(), asset.character_id, asset.id);
+      }
     }
     if (sets.length) {
       sets.push('updated_at = ?');

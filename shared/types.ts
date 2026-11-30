@@ -15,6 +15,7 @@ export type TaskErrorCode = 'PARAM' | 'MODERATION' | 'NETWORK' | 'QUOTA';
 export type NodeType = 'text' | 'image' | 'video' | 'note' | 'upscale' | 'inpaint' | 'extract';
 export type NodeStatus = 'idle' | 'queued' | 'running' | 'done' | 'failed' | 'stale';
 export type AssetKind = 'image' | 'video' | 'audio' | 'frame' | 'text';
+export type AssetCategory = 'character' | 'scene' | 'prop' | 'style' | 'other';
 export type Channel = 'local' | 'cloud';
 export type ModelKind = 'image' | 'video' | 'llm' | 'tts';
 export type ModelStatus = 'ready' | 'demo' | 'not_installed' | 'needs_key';
@@ -76,6 +77,10 @@ export interface Asset {
   file_size: number | null;
   content_hash: string | null;
   source: 'imported' | 'generated' | 'canvas' | 'screenshot';
+  category: AssetCategory | null;
+  role: string | null;
+  character_id: ID | null;
+  is_canonical: number;
   prompt: string | null;
   negative_prompt: string | null;
   model_key: string | null;
@@ -94,6 +99,22 @@ export interface Tag {
   color: string | null;
 }
 
+export interface Character {
+  id: ID;
+  project_id: ID;
+  name: string;
+  description: string;
+  style_prompt: string | null;
+  canonical_asset_id: ID | null;
+  created_at: Millis;
+  updated_at: Millis;
+}
+
+export interface CharacterSummary extends Character {
+  asset_count: number;
+  canonical_asset: Asset | null;
+}
+
 export interface AssetUsage {
   shot_id: ID;
   shot_no: number;
@@ -101,6 +122,28 @@ export interface AssetUsage {
   chapter_no: number;
   role: string;
   chapter_title: string | null;
+}
+
+export interface GenerateAssetInput {
+  name?: string;
+  prompt: string;
+  negative_prompt?: string;
+  category: AssetCategory;
+  role?: string;
+  ratio?: AspectRatio;
+  count?: number;
+  model_key?: string;
+  style_id?: string | null;
+  character_id?: string | null;
+  tags?: string[];
+  client_request_id?: string;
+}
+
+export interface GenerateAssetResult {
+  tasks: { task_id: string; asset_id: string }[];
+  count: number;
+  name: string;
+  model_key: string;
 }
 
 export interface AssetDetail extends Asset {

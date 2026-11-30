@@ -2,7 +2,11 @@ import type {
   AppBootstrap,
   AppSettings,
   Asset,
+  AssetCategory,
   AssetDetail,
+  CharacterSummary,
+  GenerateAssetInput,
+  GenerateAssetResult,
   BatchGenerateInput,
   Canvas,
   CanvasGraph,
@@ -140,10 +144,14 @@ export const api = {
   },
 
   assets: {
-    list: (projectId: string, params: { kind?: string; q?: string; tag?: string } = {}) =>
+    list: (projectId: string, params: { kind?: string; q?: string; tag?: string; category?: string; character_id?: string } = {}) =>
       request<Asset[]>('GET', `/api/projects/${projectId}/assets${query(params)}`),
     detail: (assetId: string) => request<AssetDetail>('GET', `/api/assets/${assetId}`),
-    update: (assetId: string, input: { name?: string; prompt?: string; tags?: string[] }) => request<Asset>('PATCH', `/api/assets/${assetId}`, input),
+    update: (
+      assetId: string,
+      input: { name?: string; prompt?: string; tags?: string[]; category?: AssetCategory | null; role?: string | null; character_id?: string | null; is_canonical?: boolean },
+    ) => request<Asset>('PATCH', `/api/assets/${assetId}`, input),
+    generate: (projectId: string, input: GenerateAssetInput) => request<GenerateAssetResult>('POST', `/api/projects/${projectId}/assets/generate`, input),
     remove: (assetId: string, force = false) => request<{ ok: boolean }>('DELETE', `/api/assets/${assetId}${query({ force: force ? 1 : undefined })}`),
     tags: (projectId: string) => request<Tag[]>('GET', `/api/projects/${projectId}/tags`),
     upload: async (projectId: string, file: File, options: { kind?: string; tags?: string[]; name?: string; prompt?: string } = {}) => {
@@ -164,6 +172,17 @@ export const api = {
       if (!res.ok) throw new ApiError(res.status, data?.error?.code ?? 'UPLOAD_FAILED', data?.error?.message ?? '上传失败');
       return data as Asset & { duplicate: boolean };
     },
+  },
+
+  characters: {
+    list: (projectId: string) => request<CharacterSummary[]>('GET', `/api/projects/${projectId}/characters`),
+    create: (projectId: string, input: { name: string; description?: string; style_prompt?: string }) =>
+      request<CharacterSummary>('POST', `/api/projects/${projectId}/characters`, input),
+    update: (characterId: string, input: { name?: string; description?: string; style_prompt?: string }) =>
+      request<CharacterSummary>('PATCH', `/api/characters/${characterId}`, input),
+    remove: (characterId: string) => request<{ ok: boolean }>('DELETE', `/api/characters/${characterId}`),
+    setCanonical: (characterId: string, assetId: string) =>
+      request<CharacterSummary>('POST', `/api/characters/${characterId}/canonical`, { asset_id: assetId }),
   },
 
   canvases: {
