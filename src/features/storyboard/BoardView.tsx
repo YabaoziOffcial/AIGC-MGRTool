@@ -316,7 +316,7 @@ export function BoardView({
         <div className="prompt-refs">
           {shot.refs.length ? (
             shot.refs.map((ref) => (
-              <span className="ref-chip" key={ref.id} title={`${ref.kind} · ${ref.name}`}>
+              <span className="ref-chip" key={`${ref.id}-${ref.role}`} title={`${ref.kind} · ${ref.name}`}>
                 <img src={fileUrl(projectId, ref.thumb_path ?? ref.file_path)} alt="" />
                 @{ref.name}
               </span>

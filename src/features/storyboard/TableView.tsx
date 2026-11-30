@@ -142,7 +142,7 @@ export function TableView({
                 {shot.refs.length && !isEditing ? (
                   <span className="ref-chips">
                     {shot.refs.slice(0, 3).map((ref) => (
-                      <span key={ref.id} className="ref-chip">@{ref.name}</span>
+                      <span key={`${ref.id}-${ref.role}`} className="ref-chip">@{ref.name}</span>
                     ))}
                   </span>
                 ) : null}
