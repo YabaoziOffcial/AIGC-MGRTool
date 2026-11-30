@@ -65,11 +65,15 @@ function makeParams(opts: {
   seed: number | null;
   styleId: string | null;
   projectId: string;
+  firstFrameOverride?: { file_path: string; asset_id?: string | null } | null;
+  imageStage?: boolean;
 }): Record<string, unknown> {
   const refs = resolveShotRefs(opts.projectId, opts.shot);
-  const first = opts.shot.first_frame_asset_id
-    ? get<{ id: string; file_path: string }>(db(opts.projectId), 'SELECT id, file_path FROM asset WHERE id = ?', opts.shot.first_frame_asset_id)
-    : null;
+  const first = opts.firstFrameOverride
+    ? { id: opts.firstFrameOverride.asset_id ?? '', file_path: opts.firstFrameOverride.file_path }
+    : opts.shot.first_frame_asset_id
+      ? get<{ id: string; file_path: string }>(db(opts.projectId), 'SELECT id, file_path FROM asset WHERE id = ?', opts.shot.first_frame_asset_id)
+      : null;
   const last = opts.shot.last_frame_asset_id
     ? get<{ id: string; file_path: string }>(db(opts.projectId), 'SELECT id, file_path FROM asset WHERE id = ?', opts.shot.last_frame_asset_id)
     : null;
@@ -86,7 +90,8 @@ function makeParams(opts: {
     style_id: opts.styleId,
     camera: opts.shot.camera_json ? (() => { try { return JSON.parse(opts.shot.camera_json as string); } catch { return null; } })() : null,
     refs: refs.map((r) => ({ asset_id: r.asset.id, role: r.role, name: r.asset.name, updated_at: r.asset.updated_at })),
-    first_frame: first ? { asset_id: first.id, file_path: first.file_path } : null,
+    first_frame: first ? { asset_id: first.id || null, file_path: first.file_path } : null,
+    image_stage: Boolean(opts.imageStage),
     last_frame: last ? { asset_id: last.id, file_path: last.file_path } : null,
     demo: model.status !== 'ready',
     submitted_at: now(),
@@ -466,10 +471,19 @@ export function registerStoryboardRoutes(): void {
     const input = (body ?? {}) as GenerateShotInput;
     if (!input.client_request_id) throw badRequest('缺少 client_request_id（幂等键）', 'client_request_id');
     const modelKey = input.model_key ?? shot.model_key ?? project.default_video_model ?? DEMO_MODEL.video;
-    const mode = (input.gen_mode ?? shot.gen_mode) as GenMode;
+    const firstFrameVersion = input.first_frame_version_id
+      ? get<{ id: string; video_path: string; shot_id: string }>(
+          db(projectId),
+          'SELECT id, video_path, shot_id FROM shot_version WHERE id = ? AND shot_id = ?',
+          input.first_frame_version_id,
+          shot.id,
+        )
+      : null;
+    let mode = (input.gen_mode ?? shot.gen_mode) as GenMode;
+    if (firstFrameVersion) mode = 'first_frame';
     const prompt = (input.prompt ?? shot.prompt) ?? '';
     const refs = resolveShotRefs(projectId, shot);
-    validateShotPayload(projectId, shot, prompt, mode, refs.length);
+    if (!firstFrameVersion) validateShotPayload(projectId, shot, prompt, mode, refs.length);
     const duration = modelDuration(modelKey, input.duration_sec ?? shot.duration_sec);
     const ratio = (input.aspect_ratio ?? shot.aspect_ratio) as AspectRatio;
     const active = activeTaskFor(db(projectId), 'shot', shot.id);
@@ -497,6 +511,7 @@ export function registerStoryboardRoutes(): void {
       seed: input.seed ?? null,
       styleId: project.style_preset ?? null,
       projectId,
+      firstFrameOverride: firstFrameVersion ? { file_path: firstFrameVersion.video_path, asset_id: null } : null,
     });
     const { task, duplicate } = enqueueTask({
       projectId,
@@ -512,6 +527,52 @@ export function registerStoryboardRoutes(): void {
       duplicate,
       quote,
     };
+  });
+
+  postRoute('/api/shots/:shotId/generate-image', ({ params, body }) => {
+    const { projectId, shot } = findShot(params.shotId);
+    const project = getProjectRow(projectId);
+    if (!project) throw new ApiError(404, 'NOT_FOUND', '项目不存在');
+    const input = (body ?? {}) as GenerateShotInput;
+    if (!input.client_request_id) throw badRequest('缺少 client_request_id（幂等键）', 'client_request_id');
+    const modelKey = input.model_key ?? project.default_image_model ?? DEMO_MODEL.image;
+    const model = modelOf(modelKey);
+    if (!model || model.kind !== 'image') throw badRequest('分镜出图只支持图片模型', 'model_key');
+    const prompt = (input.prompt ?? shot.prompt) ?? '';
+    requirePrompt(prompt);
+    const ratio = (input.aspect_ratio ?? shot.aspect_ratio) as AspectRatio;
+    const active = activeTaskFor(db(projectId), 'shot', shot.id);
+    if (active && active.status === 'running') throw new ApiError(409, 'TASK_RUNNING', '该分镜正在生成中');
+    run(
+      db(projectId),
+      'UPDATE shot SET prompt = ?, aspect_ratio = ?, updated_at = ? WHERE id = ?',
+      prompt,
+      ratio,
+      now(),
+      shot.id,
+    );
+    const fresh = get<Shot>(db(projectId), 'SELECT * FROM shot WHERE id = ?', shot.id) as Shot;
+    const taskParams = makeParams({
+      shot: fresh,
+      prompt,
+      modelKey,
+      mode: fresh.gen_mode,
+      ratio,
+      duration: fresh.duration_sec,
+      seed: input.seed ?? null,
+      styleId: project.style_preset ?? null,
+      projectId,
+      imageStage: true,
+    });
+    const { task, duplicate } = enqueueTask({
+      projectId,
+      type: 'image_gen',
+      targetType: 'shot',
+      targetId: shot.id,
+      params: taskParams,
+      clientRequestId: input.client_request_id,
+    });
+    return { task: toTaskView(projectId, project.name, task), duplicate };
   });
 
   postRoute('/api/chapters/:chapterId/quote', ({ params, body }) => {

@@ -24,10 +24,11 @@ export interface ShotParams {
   style_id?: string | null;
   camera?: CameraSpec | null;
   refs: { asset_id: string; role: string; name?: string }[];
-  first_frame?: { asset_id: string; file_path: string } | null;
+  first_frame?: { asset_id: string | null; file_path: string } | null;
   last_frame?: { asset_id: string; file_path: string } | null;
   demo?: boolean;
   force_error?: TaskErrorCode;
+  image_stage?: boolean;
 }
 
 export interface NodeParams {
@@ -422,6 +423,20 @@ function absProjectFile(projectId: string, relPath: string): string {
   return path.join(projectDir(projectId), relPath);
 }
 
+function readAssetImage(projectId: string, assetId: string | null | undefined): { data: Buffer; ext: string } | null {
+  if (!assetId) return null;
+  const row = get<{ kind: string; file_path: string }>(db(projectId), 'SELECT kind, file_path FROM asset WHERE id = ?', assetId);
+  if (!row || row.kind !== 'image') return null;
+  return readRelImage(projectId, row.file_path);
+}
+
+function readRelImage(projectId: string, relPath: string | null | undefined): { data: Buffer; ext: string } | null {
+  if (!relPath || !/\.(png|jpe?g|webp)$/i.test(relPath)) return null;
+  const abs = absProjectFile(projectId, relPath);
+  if (!fs.existsSync(abs)) return null;
+  return { data: fs.readFileSync(abs), ext: path.extname(relPath).slice(1).toLowerCase() };
+}
+
 function writeProjectBuffer(projectId: string, relPath: string, data: Buffer): void {
   ensureProjectDirs(projectId);
   const abs = path.join(projectDir(projectId), relPath);
@@ -468,6 +483,12 @@ async function finalizeWithAdapter(
 
   try {
     onStage('提交真实模型', 0.4);
+    const references = (params.refs ?? [])
+      .map((ref) => readAssetImage(projectId, ref.asset_id))
+      .filter((item): item is { data: Buffer; ext: string } => Boolean(item))
+      .slice(0, 3);
+    const firstFrame =
+      readRelImage(projectId, params.first_frame?.file_path) ?? readAssetImage(projectId, params.first_frame?.asset_id);
     const result = await adapter.generate(
       {
         kind,
@@ -478,7 +499,8 @@ async function finalizeWithAdapter(
         ratio,
         seed,
         durationSec: duration,
-        firstFrame: null,
+        firstFrame,
+        references,
       },
       onStage,
     );
@@ -649,6 +671,19 @@ async function finalizeAssetTask(projectId: string, task: Task, params: Record<s
   const name = String(params.asset_name ?? 'AI 生成素材');
   const adapter = resolveModelAdapter(params.model_key ? String(params.model_key) : null);
   const datePart = new Date().toISOString().slice(0, 10);
+  const characterId = params.character_id ? String(params.character_id) : null;
+  const characterRow = characterId
+    ? get<{ id: string; canonical_asset_id: string | null }>(database, 'SELECT id, canonical_asset_id FROM character WHERE id = ?', characterId)
+    : null;
+  const referenceIds = new Set<string>();
+  if (characterRow?.canonical_asset_id && params.use_reference !== false) referenceIds.add(characterRow.canonical_asset_id);
+  if (Array.isArray(params.reference_asset_ids)) {
+    for (const id of params.reference_asset_ids) if (typeof id === 'string') referenceIds.add(id);
+  }
+  const references = [...referenceIds]
+    .map((id) => readAssetImage(projectId, id))
+    .filter((item): item is { data: Buffer; ext: string } => Boolean(item))
+    .slice(0, 3);
   const onStage = (stage: string, progress: number) => {
     run(database, 'UPDATE task SET stage = ?, progress = ? WHERE id = ?', stage, Math.min(0.95, Math.max(0.05, progress)), task.id);
     publish({ type: 'task', project_id: projectId, task_id: task.id });
@@ -661,7 +696,7 @@ async function finalizeAssetTask(projectId: string, task: Task, params: Record<s
     let adapterMeta: Record<string, unknown> | null = null;
 
     if (adapter) {
-      onStage('提交真实图片模型', 0.4);
+      onStage(references.length ? '提交真实图片模型（带参考图）' : '提交真实图片模型', 0.4);
       const result = await adapter.generate(
         {
           kind: 'image',
@@ -673,6 +708,7 @@ async function finalizeAssetTask(projectId: string, task: Task, params: Record<s
           seed,
           durationSec: 0,
           firstFrame: null,
+          references,
         },
         onStage,
       );
@@ -720,13 +756,9 @@ async function finalizeAssetTask(projectId: string, task: Task, params: Record<s
     }
     const digest = crypto.createHash('sha1').update(data).digest('hex');
     let isCanonical = 0;
-    const characterId = params.character_id ? String(params.character_id) : null;
-    if (characterId) {
-      const character = get<{ id: string; canonical_asset_id: string | null }>(database, 'SELECT id, canonical_asset_id FROM character WHERE id = ?', characterId);
-      if (character && !character.canonical_asset_id) {
-        isCanonical = 1;
-        run(database, 'UPDATE character SET canonical_asset_id = ?, updated_at = ? WHERE id = ?', assetId, now(), characterId);
-      }
+    if (characterRow && !characterRow.canonical_asset_id) {
+      isCanonical = 1;
+      run(database, 'UPDATE character SET canonical_asset_id = ?, updated_at = ? WHERE id = ?', assetId, now(), characterRow.id);
     }
     onStage('写入资产库', 0.95);
     run(
@@ -844,13 +876,75 @@ async function finalizeTask(projectId: string, task: Task): Promise<void> {
       let relVideo = svgRel;
       let relPoster = posterSvgRel;
       let mediaInfo: Record<string, unknown> | null = null;
+      if (task.type === 'image_gen' || params.image_stage) {
+        const size = pixelSize(ratio);
+        let imageRel = posterSvgRel;
+        if (mediaReady()) {
+          try {
+            const pngRel = `renders/shots/${shot.id}/${versionId}.png`;
+            await rasterizeSvg(poster, absProjectFile(projectId, pngRel), size.w, size.h);
+            imageRel = pngRel;
+          } catch (err) {
+            console.warn('[image] 分镜静帧栅格化失败，保留 SVG：', (err as Error).message.slice(0, 200));
+          }
+        }
+        const imageSnapshot = {
+          ...params,
+          seed,
+          demo,
+          image_stage: true,
+          frozen_at: now(),
+          refs_snapshot: params.refs,
+          media: { width: size.w, height: size.h, engine: 'demo-still' },
+        };
+        run(
+          database,
+          `INSERT INTO shot_version (id, shot_id, video_path, poster_path, thumb_path, params_json, model_key, seed, duration_sec, cost_amount, is_favorite, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?)`,
+          versionId,
+          shot.id,
+          imageRel,
+          imageRel,
+          imageRel,
+          JSON.stringify(imageSnapshot),
+          params.model_key,
+          seed,
+          duration,
+          now(),
+        );
+        run(
+          database,
+          "UPDATE shot SET status = 'generated', selected_version_id = ?, updated_at = ?, aspect_ratio = ?, prompt = ? WHERE id = ?",
+          versionId,
+          now(),
+          ratio,
+          prompt,
+          shot.id,
+        );
+        publish({ type: 'shot', project_id: projectId, chapter_id: shot.chapter_id, shot_id: shot.id });
+        run(
+          database,
+          "UPDATE task SET status = 'done', progress = 1, stage = '完成', error_code = NULL, error_msg = NULL, finished_at = ? WHERE id = ?",
+          now(),
+          task.id,
+        );
+        publish({ type: 'task', project_id: projectId, task_id: task.id });
+        publish({ type: 'toast', project_id: projectId, tone: 'ok', message: '分镜静帧完成，可选「用此图生成视频」' });
+        return;
+      }
       if (mediaReady()) {
         try {
           run(database, "UPDATE task SET stage = '编码中', progress = 0.95 WHERE id = ?", task.id);
           publish({ type: 'task', project_id: projectId, task_id: task.id });
           const size = pixelSize(ratio);
+          const firstFrameImage = readRelImage(projectId, params.first_frame?.file_path) ?? readAssetImage(projectId, params.first_frame?.asset_id);
           const pngRel = `renders/shots/${shot.id}/${versionId}-poster.png`;
-          await rasterizeSvg(poster, absProjectFile(projectId, pngRel), size.w, size.h);
+          if (firstFrameImage) {
+            fs.mkdirSync(path.dirname(absProjectFile(projectId, pngRel)), { recursive: true });
+            await sharp(firstFrameImage.data).resize(size.w, size.h, { fit: 'cover' }).png().toFile(absProjectFile(projectId, pngRel));
+          } else {
+            await rasterizeSvg(poster, absProjectFile(projectId, pngRel), size.w, size.h);
+          }
           const mp4Rel = `renders/shots/${shot.id}/${versionId}.mp4`;
           await makeKenBurnsClip({
             inputPng: absProjectFile(projectId, pngRel),

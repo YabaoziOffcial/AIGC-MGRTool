@@ -101,6 +101,7 @@ ComfyUI 工作流模板为 API 格式 JSON，支持占位符：`{{prompt}} {{neg
 | DELETE | `/api/shots/:shotId/versions/:versionId` | 删除版本文件与记录；自动补选 |
 | POST | `/api/shots/:shotId/versions/:versionId/sync-asset` | 版本加入资产库 |
 | POST | `/api/shots/:shotId/generate` | 提交生成（见下） |
+| POST | `/api/shots/:shotId/generate-image` | 分镜先出图（静帧）：`{client_request_id, prompt?, model_key?, aspect_ratio?, seed?}` |
 | POST | `/api/chapters/:chapterId/quote` | 报价：`{shot_ids?}` → `{count,total_seconds,eta_sec,cost,gpu_sec}` |
 | POST | `/api/chapters/:chapterId/generate` | 批量生成（见下） |
 
@@ -115,7 +116,8 @@ POST /api/shots/:shotId/generate
   "duration_sec": 5,
   "aspect_ratio": "16:9",
   "seed": 88213,                      // 可空
-  "prompt": "覆盖提示词，可省略"
+  "prompt": "覆盖提示词，可省略",
+  "first_frame_version_id": "ver_xxx" // 可选：用该分镜的静帧版本作首帧（图生视频）
 }
 → 200
 {
@@ -126,6 +128,8 @@ POST /api/shots/:shotId/generate
 ```
 
 校验：首帧模式必须有首帧；首尾帧模式需要两帧且比例一致；全能参考模式至少引用一个资产；提示词不能为空。正在生成中返回 `409 TASK_RUNNING`。
+
+传入 `first_frame_version_id` 时，服务端读取该版本文件作为首帧并强制 `first_frame` 模式，用于「先出图、确认后再图生视频」。
 
 ### 批量生成
 
@@ -152,7 +156,7 @@ POST /api/chapters/:chapterId/generate
 | GET | `/api/projects/:id/assets?kind&q&tag&category&character_id` | 资产列表（含 tags / 分类 / 角色绑定 / 标准参考） |
 | POST | `/api/projects/:id/assets/upload?name&kind&tags&display_name&prompt` | **raw body** 上传文件；按 hash 去重 |
 | GET | `/api/assets/:assetId` | 详情：标签、被引用分镜、画布版本数 |
-| POST | `/api/projects/:id/assets/generate` | AI 生成资产：`{name,prompt,negative_prompt,category,role,ratio,count,model_key,character_id,client_request_id}`，返回任务与预分配 asset_id |
+| POST | `/api/projects/:id/assets/generate` | AI 生成资产：`{name,prompt,negative_prompt,category,role,ratio,count,model_key,character_id,use_reference,client_request_id}`，返回任务与预分配 asset_id |
 | PATCH | `/api/assets/:assetId` | 名称 / 提示词 / 标签数组 / `category` / `role` / `character_id` / `is_canonical` |
 | DELETE | `/api/assets/:assetId?force=1` | 软删；被引用时 409 并返回 usage，需 `force=1` |
 | GET | `/api/projects/:id/characters` | 角色列表：含资产数、标准参考缩略图 |

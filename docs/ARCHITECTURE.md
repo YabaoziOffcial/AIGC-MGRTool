@@ -196,3 +196,10 @@ ZIP 使用 store-only 实现（`server/zip.ts`），避免引入 archiver 依赖
 | 新节点类型 | `shared/constants.ts` 的 `NODE_TYPES` + `CanvasStage` 渲染 + `taskTypeForNode` |
 | 新交付物（PDF / xlsx） | `server/export.ts` 增加 item 与生成逻辑 |
 | 撤销栈 | `src/lib/history.ts` + 各页面命令包装；删除恢复走 `/api/.../restore`，新增可撤销动作时补 `undo/redo` 闭包 |
+
+## 12. Agent / MCP
+
+- `mcp/server.mjs` 是零依赖 MCP stdio 服务，不直接访问数据库，只调用本机 REST API；因此 Agent 操作与 UI 完全同源。
+- 支持 `initialize / tools/list / tools/call`；工具覆盖项目、角色、资产、资产生成、分镜查询/创建/修改、分镜静帧、图生视频、任务等待、文件导入、交付导出。
+- 生成类工具内部轮询 `/api/tasks/:id`，完成后返回 `/files/<project>/<path>` URL；`include_images` 时把图片以 MCP image content 返回。
+- 可通过 `AIGC_BASE_URL` 与 `AIGC_PROJECT_ID` 配置；便携包内置 `node.exe` 与 `mcp/`，见 `mcp/README.md`。

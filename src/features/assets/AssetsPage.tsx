@@ -601,6 +601,7 @@ function AssetGenerateModal({
   const [ratio, setRatio] = useState<string>('3:4');
   const [count, setCount] = useState(1);
   const [characterId, setCharacterId] = useState<string | null>(defaultCharacterId);
+  const [useReference, setUseReference] = useState(true);
   const [models, setModels] = useState<ModelSpec[]>([]);
   const [modelKey, setModelKey] = useState('demo-img');
   const [busy, setBusy] = useState(false);
@@ -644,6 +645,7 @@ function AssetGenerateModal({
         count,
         model_key: modelKey,
         character_id: preset.category === 'character' ? characterId : null,
+        use_reference: preset.category === 'character' ? useReference : false,
         client_request_id: randomRequestId(),
       });
       toast(`已提交 ${result.count} 个「${result.name}」生成任务，完成后自动入库`, 'ok');
@@ -717,6 +719,10 @@ function AssetGenerateModal({
               <option key={character.id} value={character.id}>{character.name}</option>
             ))}
           </select>
+          <label className="row" style={{ gap: 6, marginTop: 6, fontSize: 11.5, color: 'var(--dim)' }}>
+            <input type="checkbox" checked={useReference} onChange={(e) => setUseReference(e.target.checked)} />
+            使用角色标准参考图（图生图，保持角色一致）
+          </label>
         </Field>
       ) : null}
 

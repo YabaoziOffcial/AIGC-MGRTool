@@ -127,6 +127,7 @@ export const api = {
     syncVersionAsset: (shotId: string, versionId: string) =>
       request<{ asset: Asset; duplicate: boolean }>('POST', `/api/shots/${shotId}/versions/${versionId}/sync-asset`, {}),
     generate: (shotId: string, input: GenerateShotInput) => request<ShotGenerateResult>('POST', `/api/shots/${shotId}/generate`, input),
+    generateImage: (shotId: string, input: GenerateShotInput) => request<{ task: TaskView; duplicate: boolean }>('POST', `/api/shots/${shotId}/generate-image`, input),
     generateBatch: (chapterId: string, input: BatchGenerateInput) =>
       request<{ quote: { count: number; eta_sec: number; cost: number; gpu_sec: number; total_seconds: number; skipped: number }; tasks: TaskView[]; skipped: { shot_id: string; reason: string }[] }>(
         'POST',

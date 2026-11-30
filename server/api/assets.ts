@@ -252,6 +252,8 @@ export function registerAssetRoutes(): void {
       model_key?: string;
       style_id?: string;
       character_id?: string;
+      use_reference?: boolean;
+      reference_asset_ids?: string[];
       client_request_id?: string;
       tags?: string[];
     };
@@ -273,6 +275,9 @@ export function registerAssetRoutes(): void {
       }
     }
     const name = String(input.name ?? '').trim() || (category === 'character' ? '角色定妆照' : category === 'scene' ? '场景设定' : category === 'prop' ? '道具设定' : 'AI 生成素材');
+    const referenceIds = new Set<string>();
+    if (character?.canonical_asset_id && input.use_reference !== false) referenceIds.add(character.canonical_asset_id);
+    for (const id of input.reference_asset_ids ?? []) if (typeof id === 'string') referenceIds.add(id);
     const tasks: { task_id: string; asset_id: string }[] = [];
     for (let index = 0; index < count; index++) {
       const assetId = uid('ast_');
@@ -290,6 +295,8 @@ export function registerAssetRoutes(): void {
         character_id: character?.id ?? null,
         character_name: character?.name ?? null,
         tags: Array.isArray(input.tags) ? input.tags.slice(0, 8) : [],
+        use_reference: input.use_reference !== false,
+        reference_asset_ids: [...referenceIds],
         variant_index: index,
       };
       const { task } = enqueueTask({

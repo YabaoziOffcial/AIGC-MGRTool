@@ -32,6 +32,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage "app") | Out-Null
 Copy-Item (Join-Path $repo "server") (Join-Path $stage "app\server") -Recurse
 Copy-Item (Join-Path $repo "shared") (Join-Path $stage "app\shared") -Recurse
 Copy-Item (Join-Path $repo "dist") (Join-Path $stage "app\dist") -Recurse
+Copy-Item (Join-Path $repo "mcp") (Join-Path $stage "mcp") -Recurse
 Copy-Item (Join-Path $repo "README.md") (Join-Path $stage "app\README.md")
 Copy-Item (Join-Path $repo "LICENSE") (Join-Path $stage "app\LICENSE")
 Copy-Item $NodeExe (Join-Path $stage "node.exe")
@@ -101,11 +102,18 @@ $readme = @"
   已内置 Node.js 运行时（node.exe），不需要另装 Node、Python 或显卡驱动。
   杀毒软件 / SmartScreen 若拦截，请选择「仍要运行」或添加信任。
 
+【MCP / Agent 控制】
+  本包内置 MCP 服务：mcp\server.mjs（零依赖，通过本机 API 控制平台）。
+  先启动叙光 Studio，再在 MCP 客户端配置：
+    command = 本目录\node.exe
+    args    = ["本目录\mcp\server.mjs"]
+    env     = { "AIGC_BASE_URL": "http://127.0.0.1:4317" }
+  Agent 可生成定妆照/场景/道具、先出分镜静帧、图生视频、导出交付包。
+  详细工具与示例见 mcp\README.md。
+
 【注意】
   · 只监听本机 127.0.0.1:4317，不要在公网暴露。
-  · 生成画面为演示渲染（程序化静帧），再由本机 sharp + ffmpeg 编码成 mp4；
-    不是真实 AI 出图，这是为了让整条链路在无模型、无 API Key 时也能完整跑通。
-    真实模型接入见仓库 TODO.md。
+  · 未配置真实模型时，画面由演示引擎生成；设置 → 模型管理 可接入 ComfyUI / 云端 API。
   · 首次导出成片 mp4 需要几十秒；再次导出会复用缩略图缓存，速度更快。
   · 如果 4317 端口被占用，请先关闭占用程序（或修改 bat 里的 PORT）。
 

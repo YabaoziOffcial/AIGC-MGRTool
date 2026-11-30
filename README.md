@@ -24,8 +24,8 @@
 
 | 产物 | 适用 | 说明 |
 |---|---|---|
-| `xuguang-studio-v0.4.0-win64.zip` | Windows 10 / 11 x64 | 内置 Node 运行时，解压后双击「启动叙光Studio.bat」即用 |
-| `AIGC-MGRTool-v0.4.0-source.zip` | 任意平台 | 源码包，按下方「30 秒跑起来」使用 |
+| `xuguang-studio-v0.5.0-win64.zip` | Windows 10 / 11 x64 | 内置 Node 运行时，解压后双击「启动叙光Studio.bat」即用 |
+| `AIGC-MGRTool-v0.5.0-source.zip` | 任意平台 | 源码包，按下方「30 秒跑起来」使用 |
 | `SHA256SUMS.txt` | — | 校验下载文件 |
 
 便携版首次启动会在同目录创建 `data/`，并自动生成示例项目；关闭命令行窗口即停止服务。
@@ -98,6 +98,12 @@ npm start
 - 云端：火山方舟（Seedream 图片 / Seedance 视频）或 OpenAI 兼容接口，填 API Key / Base URL / 模型 ID
 - 连通性测试、生成前预检；未配置或关闭通道时自动回落演示引擎，配置后失败会明确报错而不是冒充真实产物
 - Key 只保存在本机 `data/models.json`，不随项目或导出传播
+
+### Agent / MCP
+- 内置零依赖 **MCP stdio 服务**：`mcp/server.mjs`，Agent 可直接控制本地平台
+- 15 个工具：项目 / 角色 / 资产、AI 生成定妆照与场景道具、分镜先出图、图生视频、任务查询、文件导入、交付导出
+- 生成类工具支持 `wait` 与 `include_images`，完成后直接返回资产 URL / 图片内容给多模态 Agent
+- 配置与工具示例见 [mcp/README.md](mcp/README.md)
 
 ### 任务中心
 - 全局常驻胶囊：`N 运行中 · M 排队 · K 失败`
@@ -224,10 +230,11 @@ node scripts/ui-flow.mjs <projectId> <chapterId> <out>   # 生成流程 UI 冒�
 
 ## 已知限制
 
-- 默认演示引擎的画面是程序化生成的，不是真实拍摄 / AI 出图；真实生成需在「设置 → 模型管理」配置 ComfyUI 或云端 API。- 适配器当前只把文本提示词、尺寸、时长传给上游；首帧 / 尾帧 / 参考图透传、显存与额度预检、可灵等其它 provider 仍待做。
+- 默认演示引擎的画面是程序化生成的，不是真实拍摄 / AI 出图；真实生成需在「设置 → 模型管理」配置 ComfyUI 或云端 API。
+- 参考图一致性依赖上游模型 / 工作流：ComfyUI 需要 `LoadImage` + `{{reference_image}}`（或 `{{first_frame}}`）占位符；云端走图生图接口，实际效果由厂商模型决定。
 - 成片为 720p 档（16:9 为 1280×720，其他比例按短边 720 规整），暂未做 1080p、多轨混音与转场特效。
-- 暂无撤销栈、跨集移动、PDF 分镜表、TTS。
-- 画布无自动布局与分组折叠（节点分组表已预留）。
+- 暂无 TTS 配音、音频时间线、跨集移动、PDF 分镜表与客户审片批注。
+- MCP 服务只走 stdio + 本机 API，没有额外鉴权；仅适合本机 Agent，不要暴露到公网。
 - 单人本地使用，不包含多租户 / 权限 / 审批。
 
 完整列表与下一批计划见 [TODO.md](TODO.md)。
@@ -237,6 +244,7 @@ node scripts/ui-flow.mjs <projectId> <chapterId> <out>   # 生成流程 UI 冒�
 - [TODO.md](TODO.md) · 下一批要做什么、已知问题
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 架构、数据流、任务引擎、扩展点
 - [docs/API.md](docs/API.md) · 全部 REST / SSE 接口
+- [mcp/README.md](mcp/README.md) · Agent MCP 配置、工具与示例
 - [docs/schema.sql](docs/schema.sql) · 统一 DDL
 - [docs/screenshots/](docs/screenshots/) · 界面截图
 

@@ -135,6 +135,8 @@ export interface GenerateAssetInput {
   model_key?: string;
   style_id?: string | null;
   character_id?: string | null;
+  use_reference?: boolean;
+  reference_asset_ids?: string[];
   tags?: string[];
   client_request_id?: string;
 }
@@ -488,6 +490,7 @@ export interface GenerateShotInput {
   prompt?: string;
   negative_prompt?: string;
   channel?: Channel;
+  first_frame_version_id?: string;
 }
 
 export interface BatchGenerateInput {

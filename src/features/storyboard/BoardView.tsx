@@ -37,6 +37,8 @@ export function BoardView({
   onDelete,
   onPickFrame,
   onSyncAsset,
+  onGenerateImage,
+  onVideoFromImage,
 }: {
   projectId: string;
   shot: ShotWithVersions | null;
@@ -52,6 +54,8 @@ export function BoardView({
   onDelete: (shot: ShotWithVersions) => void;
   onPickFrame: (slot: 'first' | 'last') => void;
   onSyncAsset: (shot: ShotWithVersions) => void;
+  onGenerateImage: (shot: ShotWithVersions) => void;
+  onVideoFromImage: (shot: ShotWithVersions, versionId: string) => void;
 }) {
   const [prompt, setPrompt] = useState('');
   const [negative, setNegative] = useState('');
@@ -106,6 +110,7 @@ export function BoardView({
   const status = SHOT_STATUS_META[shot.status] ?? SHOT_STATUS_META.draft;
   const selected = shot.versions.find((v) => v.id === shot.selected_version_id) ?? shot.versions[0] ?? null;
   const selectedIndex = Math.max(0, shot.versions.findIndex((v) => v.id === selected?.id));
+  const selectedIsImage = Boolean(selected && !/\.(mp4|webm|mov|m4v)$/i.test(selected.video_path ?? ''));
   const active = shot.active_task;
   const model = modelOf(shot.model_key);
   const [minDur, maxDur] = durationRange(shot.model_key);
@@ -177,6 +182,14 @@ export function BoardView({
           </span>
         ) : null}
         <div className="spacer" />
+        <button className="icon-btn" title="生成分镜静帧（先出图）" onClick={() => onGenerateImage(shot)}>
+          <ImagePlus size={14} />
+        </button>
+        {selectedIsImage ? (
+          <button className="btn sm ghost" title="用当前静帧生成视频" onClick={() => onVideoFromImage(shot, selected!.id)}>
+            <Clapperboard size={12} /> 图生视频
+          </button>
+        ) : null}
         {saving ? <span className="dim" style={{ fontSize: 11 }}>保存中…</span> : dirty ? <span className="dim" style={{ fontSize: 11 }}>未保存</span> : <span className="dim" style={{ fontSize: 11 }}><Check size={11} /> 已保存</span>}
         <div className="board-version-ctl">
           <button
@@ -218,7 +231,7 @@ export function BoardView({
             src={selected.video_path}
             poster={selected.poster_path}
             duration={selected.duration_sec ?? shot.duration_sec}
-            isVideo
+            isVideo={!selectedIsImage}
             controls
           />
         ) : thumb ? (

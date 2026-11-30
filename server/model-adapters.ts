@@ -11,6 +11,7 @@ export interface GenerateInput {
   seed: number;
   durationSec: number;
   firstFrame?: { data: Buffer; ext: string } | null;
+  references?: { data: Buffer; ext: string; name?: string }[];
 }
 
 export interface AdapterResult {
@@ -98,13 +99,17 @@ async function downloadOrDecode(value: string): Promise<Buffer> {
   return Buffer.from(value, 'base64');
 }
 
+function toDataUrl(data: Buffer, ext: string): string {
+  return `data:${mimeOf(ext, 'image/png')};base64,${data.toString('base64')}`;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /* ───────────────────────── 本地 ComfyUI ───────────────────────── */
 
-function injectWorkflow(template: string, input: GenerateInput): Record<string, unknown> {
+function injectWorkflow(template: string, input: GenerateInput, images: Record<string, string> = {}): Record<string, unknown> {
   if (!template.trim()) throw new AdapterError('PARAM', '未配置 ComfyUI 工作流模板（设置 → 模型管理）');
   const stringValue = (value: string) => JSON.stringify(value).slice(1, -1);
   const filled = template
@@ -114,7 +119,11 @@ function injectWorkflow(template: string, input: GenerateInput): Record<string, 
     .replaceAll('{{width}}', String(input.width))
     .replaceAll('{{height}}', String(input.height))
     .replaceAll('{{duration}}', String(input.durationSec))
-    .replaceAll('{{ratio}}', stringValue(input.ratio));
+    .replaceAll('{{ratio}}', stringValue(input.ratio))
+    .replaceAll('{{first_frame}}', stringValue(images.first_frame ?? ''))
+    .replaceAll('{{reference_image}}', stringValue(images.reference_image ?? ''))
+    .replaceAll('{{reference_image_2}}', stringValue(images.reference_image_2 ?? ''))
+    .replaceAll('{{reference_image_3}}', stringValue(images.reference_image_3 ?? ''));
   try {
     const parsed = JSON.parse(filled);
     if (!parsed || typeof parsed !== 'object') throw new Error('not object');
@@ -137,8 +146,35 @@ export class ComfyAdapter implements ModelAdapter {
     return this.config.comfy_url.replace(/\/+$/, '');
   }
 
+  private async uploadImage(data: Buffer, ext: string): Promise<string> {
+    const form = new FormData();
+    form.append('image', new Blob([new Uint8Array(data)], { type: mimeOf(ext, 'image/png') }), `xuguang-ref-${Date.now()}.${ext || 'png'}`);
+    form.append('overwrite', 'true');
+    let response: Response;
+    try {
+      response = await fetch(`${this.base}/upload/image`, { method: 'POST', body: form, signal: AbortSignal.timeout(60_000) });
+    } catch (err) {
+      throw new AdapterError('NETWORK', `上传参考图到 ComfyUI 失败：${(err as Error).message}`);
+    }
+    if (!response.ok) throw httpError(response.status, await response.text());
+    const body = (await response.json()) as { name?: string; subfolder?: string };
+    if (!body.name) throw new AdapterError('NETWORK', 'ComfyUI 上传参考图未返回文件名');
+    return body.subfolder ? `${body.subfolder}/${body.name}` : body.name;
+  }
+
   async generate(input: GenerateInput, onStage: (stage: string, progress: number) => void): Promise<AdapterResult> {
-    const workflow = injectWorkflow(this.config.comfy_workflow, input);
+    const images: Record<string, string> = {};
+    if (input.firstFrame) {
+      onStage('上传首帧', 0.15);
+      images.first_frame = await this.uploadImage(input.firstFrame.data, input.firstFrame.ext);
+    }
+    const refs = (input.references ?? []).slice(0, 3);
+    for (let index = 0; index < refs.length; index++) {
+      onStage('上传参考图', 0.18);
+      const key = index === 0 ? 'reference_image' : `reference_image_${index + 1}`;
+      images[key] = await this.uploadImage(refs[index].data, refs[index].ext);
+    }
+    const workflow = injectWorkflow(this.config.comfy_workflow, input, images);
     const startedAt = Date.now();
     onStage('提交 ComfyUI', 0.25);
     const submit = await requestJson<{ prompt_id?: string; error?: unknown }>(
@@ -237,18 +273,21 @@ export class CloudAdapter implements ModelAdapter {
     const model = this.modelId();
     if (input.kind === 'image') {
       onStage('提交云端生图', 0.3);
+      const reference = input.firstFrame ?? input.references?.[0];
+      const body: Record<string, unknown> = {
+        model,
+        prompt: input.prompt,
+        size: `${input.width}x${input.height}`,
+        response_format: 'b64_json',
+        watermark: false,
+      };
+      if (reference) body.image = toDataUrl(reference.data, reference.ext);
       const response = await requestJson<{ data?: { b64_json?: string; url?: string }[] }>(
         `${this.base}/images/generations`,
         {
           method: 'POST',
           headers: this.headers(),
-          body: JSON.stringify({
-            model,
-            prompt: input.prompt,
-            size: `${input.width}x${input.height}`,
-            response_format: 'b64_json',
-            watermark: false,
-          }),
+          body: JSON.stringify(body),
         },
         180_000,
       );
@@ -261,10 +300,14 @@ export class CloudAdapter implements ModelAdapter {
 
     const duration = Math.max(2, Math.min(12, Math.round(input.durationSec)));
     const text = `${input.prompt} --resolution 720p --duration ${duration} --ratio ${input.ratio}`;
+    const content: Record<string, unknown>[] = [{ type: 'text', text }];
+    if (input.firstFrame) {
+      content.push({ type: 'image_url', image_url: { url: toDataUrl(input.firstFrame.data, input.firstFrame.ext) }, role: 'first_frame' });
+    }
     onStage('提交云端视频任务', 0.2);
     const created = await requestJson<{ id?: string }>(
       `${this.base}/contents/generations/tasks`,
-      { method: 'POST', headers: this.headers(), body: JSON.stringify({ model, content: [{ type: 'text', text }] }) },
+      { method: 'POST', headers: this.headers(), body: JSON.stringify({ model, content }) },
       120_000,
     );
     if (!created.id) throw new AdapterError('PARAM', `云端未返回任务 ID：${JSON.stringify(created).slice(0, 200)}`);
@@ -305,27 +348,45 @@ export class CloudAdapter implements ModelAdapter {
     const model = this.modelId();
     if (input.kind === 'image') {
       onStage('提交云端生图', 0.3);
-      const response = await requestJson<{ data?: { b64_json?: string; url?: string }[] }>(
-        `${this.base}/images/generations`,
-        {
-          method: 'POST',
-          headers: this.headers(),
-          body: JSON.stringify({ model, prompt: input.prompt, n: 1, size: `${input.width}x${input.height}`, response_format: 'b64_json' }),
-        },
-        180_000,
-      );
+      const reference = input.firstFrame ?? input.references?.[0];
+      let response: { data?: { b64_json?: string; url?: string }[] };
+      if (reference) {
+        const form = new FormData();
+        form.append('model', model);
+        form.append('prompt', input.prompt);
+        form.append('size', `${input.width}x${input.height}`);
+        form.append('response_format', 'b64_json');
+        form.append('image', new Blob([new Uint8Array(reference.data)], { type: mimeOf(reference.ext, 'image/png') }), `reference.${reference.ext || 'png'}`);
+        response = await requestJson<{ data?: { b64_json?: string; url?: string }[] }>(
+          `${this.base}/images/edits`,
+          { method: 'POST', headers: { Authorization: `Bearer ${this.config.cloud_api_key}` }, body: form },
+          180_000,
+        );
+      } else {
+        response = await requestJson<{ data?: { b64_json?: string; url?: string }[] }>(
+          `${this.base}/images/generations`,
+          {
+            method: 'POST',
+            headers: this.headers(),
+            body: JSON.stringify({ model, prompt: input.prompt, n: 1, size: `${input.width}x${input.height}`, response_format: 'b64_json' }),
+          },
+          180_000,
+        );
+      }
       const first = response.data?.[0];
       if (!first?.b64_json && !first?.url) throw new AdapterError('NETWORK', '云端未返回图片数据');
       const data = await downloadOrDecode(first.b64_json ?? first.url ?? '');
       return { data, ext: 'png', mime: 'image/png', meta: { adapter: this.id, model, latency_ms: Date.now() - startedAt } };
     }
     onStage('提交云端视频任务', 0.2);
+    const videoBody: Record<string, unknown> = { model, prompt: input.prompt, duration: Math.round(input.durationSec), size: `${input.width}x${input.height}` };
+    if (input.firstFrame) videoBody.image = toDataUrl(input.firstFrame.data, input.firstFrame.ext);
     const created = await requestJson<{ id?: string; task_id?: string }>(
       `${this.base}/videos/generations`,
       {
         method: 'POST',
         headers: this.headers(),
-        body: JSON.stringify({ model, prompt: input.prompt, duration: Math.round(input.durationSec), size: `${input.width}x${input.height}` }),
+        body: JSON.stringify(videoBody),
       },
       120_000,
     );

@@ -22,7 +22,7 @@ import {
 import type { Asset, ChapterListItem, ProjectSummary, ShotWithVersions, TaskView } from '../../../shared/types.ts';
 import { SHOT_STATUS_META, TASK_STATUS_META, TASK_TYPE_META } from '../../../shared/constants.ts';
 import { api } from '../../lib/api.ts';
-import { classNames, fileUrl, formatRelative, percent } from '../../lib/format.ts';
+import { classNames, fileUrl, formatRelative, percent, randomRequestId } from '../../lib/format.ts';
 import { navigate, projectPath } from '../../lib/router.ts';
 import { useApp } from '../../lib/store.ts';
 import { useHistory } from '../../lib/history.ts';
@@ -486,6 +486,36 @@ export function StoryboardPage({
     }
   };
 
+  const generateShotImage = async (shot: ShotWithVersions) => {
+    try {
+      await api.shots.generateImage(shot.id, {
+        client_request_id: randomRequestId(),
+        prompt: shot.prompt,
+        aspect_ratio: shot.aspect_ratio,
+        seed: null,
+      });
+      toast('已提交分镜静帧生成，完成后可「用此图生成视频」', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const videoFromShotImage = async (shot: ShotWithVersions, versionId: string) => {
+    try {
+      await api.shots.generate(shot.id, {
+        client_request_id: randomRequestId(),
+        gen_mode: 'first_frame',
+        first_frame_version_id: versionId,
+        prompt: shot.prompt,
+        duration_sec: shot.duration_sec,
+        aspect_ratio: shot.aspect_ratio,
+      });
+      toast('已用当前静帧提交图生视频任务', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
   const syncShotVersion = async (shot: ShotWithVersions) => {
     const version = shot.versions.find((v) => v.id === shot.selected_version_id) ?? shot.versions[0];
     if (!version) return;
@@ -718,6 +748,8 @@ export function StoryboardPage({
               onDelete={removeShot}
               onPickFrame={(slot) => setFramePicker(slot)}
               onSyncAsset={syncShotVersion}
+              onGenerateImage={(shot) => void generateShotImage(shot)}
+              onVideoFromImage={(shot, versionId) => void videoFromShotImage(shot, versionId)}
             />
           )}
         </section>
