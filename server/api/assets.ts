@@ -38,7 +38,7 @@ function findAsset(assetId: string): { projectId: string; asset: Asset } {
   throw new ApiError(404, 'NOT_FOUND', '素材不存在');
 }
 
-const ASSET_CATEGORIES = ['character', 'scene', 'prop', 'style', 'other'] as const;
+const ASSET_CATEGORIES = ['character', 'scene', 'prop', 'style', 'voice', 'other'] as const;
 
 function findCharacter(characterId: string): { projectId: string; character: Character } {
   for (const projectId of listProjectIds()) {
@@ -66,7 +66,10 @@ function charactersOf(projectId: string): CharacterSummary[] {
     const canonical = character.canonical_asset_id
       ? (get<Asset>(database, "SELECT * FROM asset WHERE id = ? AND status = 'active'", character.canonical_asset_id) ?? null)
       : null;
-    return { ...character, asset_count: count, canonical_asset: canonical };
+    const voice = character.voice_asset_id
+      ? (get<Asset>(database, "SELECT * FROM asset WHERE id = ? AND status = 'active'", character.voice_asset_id) ?? null)
+      : null;
+    return { ...character, asset_count: count, canonical_asset: canonical, voice_asset: voice };
   });
 }
 
@@ -118,6 +121,16 @@ function setTags(projectId: string, assetId: string, names: string[]): void {
   }
 }
 
+function findVoiceAsset(projectId: string, assetId: string | null | undefined): Asset | null {
+  if (!assetId) return null;
+  return get<Asset>(
+    db(projectId),
+    "SELECT * FROM asset WHERE id = ? AND project_id = ? AND category = 'voice' AND status = 'active'",
+    assetId,
+    projectId,
+  ) ?? null;
+}
+
 export function registerAssetRoutes(): void {
   getRoute('/api/projects/:id/tags', ({ params }) => {
     return all<Tag>(db(params.id), 'SELECT * FROM tag WHERE project_id = ? ORDER BY name', params.id);
@@ -159,24 +172,86 @@ export function registerAssetRoutes(): void {
     return withTags(params.id, rows);
   });
 
+  /* ── 音色资产（TTS） ── */
+  getRoute('/api/projects/:id/voices', ({ params }) => {
+    const rows = all<Asset>(
+      db(params.id),
+      "SELECT * FROM asset WHERE project_id = ? AND category = 'voice' AND status = 'active' ORDER BY updated_at DESC",
+      params.id,
+    );
+    return withTags(params.id, rows);
+  });
+
+  postRoute('/api/projects/:id/voices', ({ params, body }) => {
+    const input = (body ?? {}) as {
+      name?: string;
+      provider?: string;
+      voice_id?: string;
+      language?: string;
+      gender?: string;
+      description?: string;
+      sample_asset_id?: string;
+    };
+    const name = String(input.name ?? '').trim();
+    const voiceId = String(input.voice_id ?? '').trim();
+    if (!name) throw badRequest('音色名不能为空', 'name');
+    if (!voiceId) throw badRequest('缺少 TTS 音色 ID（provider voice_id）', 'voice_id');
+    const database = db(params.id);
+    const sample = input.sample_asset_id
+      ? get<Asset>(database, "SELECT * FROM asset WHERE id = ? AND project_id = ? AND kind = 'audio' AND status = 'active'", input.sample_asset_id, params.id)
+      : null;
+    const id = uid('ast_');
+    const t = now();
+    const paramsJson = {
+      provider: String(input.provider ?? 'custom').slice(0, 30),
+      voice_id: voiceId.slice(0, 120),
+      language: String(input.language ?? 'zh-CN').slice(0, 20),
+      gender: String(input.gender ?? '未指定').slice(0, 20),
+      description: String(input.description ?? '').slice(0, 500),
+      sample_asset_id: sample?.id ?? null,
+    };
+    run(
+      database,
+      `INSERT INTO asset (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash,
+        source, category, role, character_id, is_canonical, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
+       VALUES (?, ?, 'audio', ?, ?, NULL, NULL, NULL, ?, ?, NULL, 'generated', 'voice', 'tts', NULL, 0, ?, NULL, ?, ?, NULL, 'active', ?, ?)`,
+      id,
+      params.id,
+      name.slice(0, 60),
+      sample?.file_path ?? '',
+      sample?.duration_ms ?? null,
+      sample?.file_size ?? null,
+      String(input.description ?? '').slice(0, 500),
+      paramsJson.provider,
+      JSON.stringify(paramsJson),
+      t,
+      t,
+    );
+    updateProjectJson(params.id);
+    publish({ type: 'asset', project_id: params.id, asset_id: id });
+    return withTags(params.id, [get<Asset>(database, 'SELECT * FROM asset WHERE id = ?', id) as Asset])[0];
+  });
+
   /* ── 角色（定妆照 / 标准参考） ── */
   getRoute('/api/projects/:id/characters', ({ params }) => charactersOf(params.id));
 
   postRoute('/api/projects/:id/characters', ({ params, body }) => {
-    const input = (body ?? {}) as { name?: string; description?: string; style_prompt?: string };
+    const input = (body ?? {}) as { name?: string; description?: string; style_prompt?: string; voice_asset_id?: string | null };
     const name = String(input.name ?? '').trim();
     if (!name) throw badRequest('角色名不能为空', 'name');
+    const voice = findVoiceAsset(params.id, input.voice_asset_id ?? null);
     const database = db(params.id);
     const id = uid('chr_');
     const t = now();
     run(
       database,
-      'INSERT INTO character (id, project_id, name, description, style_prompt, canonical_asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?)',
+      'INSERT INTO character (id, project_id, name, description, style_prompt, canonical_asset_id, voice_asset_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)',
       id,
       params.id,
       name.slice(0, 40),
       String(input.description ?? '').slice(0, 500),
       input.style_prompt ? String(input.style_prompt).slice(0, 500) : null,
+      voice?.id ?? null,
       t,
       t,
     );
@@ -187,7 +262,7 @@ export function registerAssetRoutes(): void {
 
   patchRoute('/api/characters/:characterId', ({ params, body }) => {
     const { projectId, character } = findCharacter(params.characterId);
-    const input = (body ?? {}) as { name?: string; description?: string; style_prompt?: string };
+    const input = (body ?? {}) as { name?: string; description?: string; style_prompt?: string; voice_asset_id?: string | null };
     const sets: string[] = [];
     const values: unknown[] = [];
     if (input.name !== undefined) {
@@ -203,6 +278,12 @@ export function registerAssetRoutes(): void {
     if (input.style_prompt !== undefined) {
       sets.push('style_prompt = ?');
       values.push(input.style_prompt ? String(input.style_prompt).slice(0, 500) : null);
+    }
+    if (input.voice_asset_id !== undefined) {
+      const voice = findVoiceAsset(projectId, input.voice_asset_id);
+      if (input.voice_asset_id && !voice) throw badRequest('音色资产不存在', 'voice_asset_id');
+      sets.push('voice_asset_id = ?');
+      values.push(voice?.id ?? null);
     }
     if (sets.length) {
       sets.push('updated_at = ?');
@@ -490,6 +571,7 @@ export function registerAssetRoutes(): void {
     }
     const database = db(projectId);
     run(database, "UPDATE asset SET status = 'deleted', updated_at = ? WHERE id = ?", now(), asset.id);
+    run(database, 'UPDATE character SET voice_asset_id = NULL, updated_at = ? WHERE voice_asset_id = ?', now(), asset.id);
     publish({ type: 'asset', project_id: projectId, asset_id: asset.id });
     return { ok: true, usage };
   });

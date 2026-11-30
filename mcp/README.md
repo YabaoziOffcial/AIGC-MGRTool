@@ -60,6 +60,7 @@ env = { AIGC_BASE_URL = "http://127.0.0.1:4317", AIGC_PROJECT_ID = "prj_xxxxxxxx
 | `list_projects` | 列出本地项目 |
 | `list_characters` / `create_character` | 角色列表 / 新建角色 |
 | `set_character_reference` | 把某张图设为角色标准参考（定妆照） |
+| `list_voices` / `create_voice` / `bind_character_voice` | TTS 音色资产：列表 / 新建 / 绑定角色 |
 | `list_assets` / `upload_asset` | 资产列表 / 导入本地文件 |
 | `generate_asset` | **生成定妆照 / 三视图 / 表情 / 场景 / 道具**，可绑定角色并使用标准参考图 |
 | `list_chapters` / `list_shots` | 剧集 / 分镜列表（带图片、视频 URL） |

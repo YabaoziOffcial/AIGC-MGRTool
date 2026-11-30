@@ -34,6 +34,11 @@ export function db(projectId: string): DatabaseSync {
       /* 列已存在 */
     }
   }
+  try {
+    database.exec('ALTER TABLE character ADD COLUMN voice_asset_id TEXT');
+  } catch {
+    /* 列已存在 */
+  }
   for (const [column, type] of [
     ['category', 'TEXT'],
     ['role', 'TEXT'],

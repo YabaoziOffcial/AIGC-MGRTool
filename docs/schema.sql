@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS character (
   description        TEXT NOT NULL DEFAULT '',
   style_prompt       TEXT,
   canonical_asset_id TEXT,
+  voice_asset_id     TEXT,
   created_at         INTEGER NOT NULL,
   updated_at         INTEGER NOT NULL
 );

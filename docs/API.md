@@ -161,9 +161,11 @@ POST /api/chapters/:chapterId/generate
 | DELETE | `/api/assets/:assetId?force=1` | 软删；被引用时 409 并返回 usage，需 `force=1` |
 | GET | `/api/projects/:id/characters` | 角色列表：含资产数、标准参考缩略图 |
 | POST | `/api/projects/:id/characters` | `{name,description?,style_prompt?}` 新建角色 |
-| PATCH | `/api/characters/:characterId` | 角色名 / 描述 / 风格词 |
+| PATCH | `/api/characters/:characterId` | 角色名 / 描述 / 风格词 / `voice_asset_id`（绑定主音色） |
 | DELETE | `/api/characters/:characterId` | 删除角色，解绑资产 |
 | POST | `/api/characters/:characterId/canonical` | `{asset_id}` 设为该角色标准参考（定妆照） |
+| GET | `/api/projects/:id/voices` | TTS 音色资产列表（含 tags / provider / voice_id） |
+| POST | `/api/projects/:id/voices` | 新建音色：`{name,provider,voice_id,language,gender,description,sample_asset_id?}` |
 
 上传示例：
 

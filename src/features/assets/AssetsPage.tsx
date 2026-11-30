@@ -4,6 +4,7 @@ import {
   Copy,
   Image as ImageIcon,
   Loader2,
+  Mic,
   Plus,
   Trash2,
   Upload,
@@ -31,6 +32,7 @@ const CATEGORY_META: Record<AssetCategory, { label: string; icon: React.ReactNod
   scene: { label: '场景', icon: <Mountain size={12} /> },
   prop: { label: '道具', icon: <Package size={12} /> },
   style: { label: '风格', icon: <Sparkles size={12} /> },
+  voice: { label: '音色', icon: <Mic size={12} /> },
   other: { label: '其他', icon: <ImageIcon size={12} /> },
 };
 
@@ -59,6 +61,7 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
   const [characterId, setCharacterId] = useState<string | null>(null);
   const [genOpen, setGenOpen] = useState(false);
   const [newCharacterOpen, setNewCharacterOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [queryText, setQueryText] = useState('');
   const debouncedQuery = useDebounced(queryText, 350);
   const [tag, setTag] = useState<string | null>(null);
@@ -177,6 +180,10 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         <button className={classNames('btn', density === 'comfortable' ? 'active' : 'ghost')} onClick={() => setDensity('comfortable')} title="大图视图">
           <ImageIcon size={14} />
         </button>
+        <button className="btn" onClick={() => setVoiceOpen(true)}>
+          <Mic size={14} />
+          新建音色
+        </button>
         <button className="btn" onClick={() => setNewCharacterOpen(true)}>
           <UserRound size={14} />
           新建角色
@@ -263,6 +270,7 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
                 )}
               </span>
               <span className="ellipsis">{character.name}</span>
+              {character.voice_asset ? <Mic size={10} /> : null}
               <span className="dim">{character.asset_count}</span>
             </button>
           ))}
@@ -306,7 +314,14 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         {filtered.map((asset) => (
           <article key={asset.id} className="asset-card hover-lift" onClick={() => setDetailId(asset.id)}>
             <div className="asset-thumb">
-              <img src={fileUrl(project.id, asset.thumb_path ?? asset.file_path)} alt={asset.name} loading="lazy" />
+              {asset.category === 'voice' ? (
+                <div className="asset-voice-thumb">
+                  <Mic size={22} />
+                  <span>{JSON.parse(asset.params_json || '{}').voice_id ?? 'TTS 音色'}</span>
+                </div>
+              ) : (
+                <img src={fileUrl(project.id, asset.thumb_path ?? asset.file_path)} alt={asset.name} loading="lazy" />
+              )}
               {asset.kind === 'video' ? <span className="asset-play"><Film size={13} /></span> : null}
               <span className="asset-kind" style={{ color: ASSET_KIND_META[asset.kind]?.accent }}>
                 {asset.category ? CATEGORY_META[asset.category]?.label : ASSET_KIND_META[asset.kind]?.name ?? asset.kind}
@@ -316,7 +331,9 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
             <div className="asset-body">
               <b className="ellipsis">{asset.name}</b>
               <span className="asset-sub">
-                {asset.source === 'canvas' ? '画布产物' : asset.source === 'generated' ? 'AI 生成' : '导入'} · {formatRelative(asset.updated_at)}
+                {asset.category === 'voice'
+                  ? `TTS 音色 · ${JSON.parse(asset.params_json || '{}').provider ?? '自定义'}`
+                  : `${asset.source === 'canvas' ? '画布产物' : asset.source === 'generated' ? 'AI 生成' : '导入'} · ${formatRelative(asset.updated_at)}`}
               </span>
               <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
                 {(asset.tags ?? []).slice(0, 3).map((t) => <span key={t.id} className="tag">{t.name}</span>)}
@@ -344,6 +361,17 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         onSubmitted={(nextCategory) => {
           setCategory(nextCategory);
           useApp.getState().bump('asset');
+        }}
+      />
+
+      <VoiceModal
+        open={voiceOpen}
+        project={project}
+        onClose={() => setVoiceOpen(false)}
+        onCreated={() => {
+          useApp.getState().bump('asset');
+          setCategory('voice');
+          setCharacterId(null);
         }}
       />
 
@@ -428,6 +456,31 @@ function AssetDrawer({
     }
   };
 
+  const bindVoice = async (characterId: string) => {
+    if (!detail.data || !characterId) return;
+    try {
+      await api.characters.update(characterId, { voice_asset_id: detail.data.id });
+      allCharacters.reload();
+      onChanged();
+      toast('已绑定角色音色', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const unbindVoice = async () => {
+    if (!detail.data) return;
+    const bound = (allCharacters.data ?? []).filter((character) => character.voice_asset_id === detail.data?.id);
+    try {
+      for (const character of bound) await api.characters.update(character.id, { voice_asset_id: null });
+      allCharacters.reload();
+      onChanged();
+      toast('已解除角色绑定', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
   const remove = async () => {
     if (!detail.data) return;
     const usage = detail.data.usage;
@@ -450,6 +503,16 @@ function AssetDrawer({
   };
 
   if (!assetId) return null;
+  const isVoice = detail.data?.category === 'voice';
+  const voiceMeta = (() => {
+    if (!isVoice) return {} as Record<string, unknown>;
+    try {
+      return JSON.parse(detail.data?.params_json || '{}') as Record<string, unknown>;
+    } catch {
+      return {} as Record<string, unknown>;
+    }
+  })();
+  const boundCharacters = isVoice ? (allCharacters.data ?? []).filter((character) => character.voice_asset_id === detail.data?.id) : [];
 
   return (
     <Drawer
@@ -474,8 +537,16 @@ function AssetDrawer({
         <Loading />
       ) : (
         <div className="asset-detail">
-          <div className="asset-preview">
-            {detail.data.kind === 'video' ? (
+          <div className={classNames('asset-preview', isVoice && 'asset-preview--voice')}>
+            {isVoice ? (
+              <div className="voice-preview">
+                <Mic size={30} />
+                <b>{detail.data.name}</b>
+                <span>{String(voiceMeta.provider ?? 'provider')} · {String(voiceMeta.voice_id ?? 'voice_id')}</span>
+                <span className="dim">{String(voiceMeta.language ?? 'zh-CN')} · {String(voiceMeta.gender ?? '未指定')}</span>
+                {detail.data.file_path ? <audio controls src={fileUrl(project.id, detail.data.file_path)} className="voice-sample" /> : null}
+              </div>
+            ) : detail.data.kind === 'video' ? (
               <Player projectId={project.id} src={detail.data.file_path} poster={detail.data.thumb_path} duration={Math.round((detail.data.duration_ms ?? 5000) / 1000)} isVideo controls />
             ) : (
               <img src={fileUrl(project.id, detail.data.file_path)} alt={detail.data.name} />
@@ -515,32 +586,56 @@ function AssetDrawer({
             />
           </Field>
 
-          <div className="form-grid">
-            <Field label="资产分类">
-              <select
-                className="select"
-                value={detail.data.category ?? ''}
-                onChange={(e) => void save({ category: (e.target.value || null) as AssetCategory | null })}
-              >
-                <option value="">未分类</option>
-                {(Object.keys(CATEGORY_META) as AssetCategory[]).map((key) => (
-                  <option key={key} value={key}>{CATEGORY_META[key].label}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="绑定角色">
-              <select
-                className="select"
-                value={detail.data.character_id ?? ''}
-                onChange={(e) => void save({ character_id: e.target.value || null })}
-              >
-                <option value="">不绑定</option>
-                {(allCharacters.data ?? []).map((character) => (
-                  <option key={character.id} value={character.id}>{character.name}</option>
-                ))}
-              </select>
-            </Field>
-          </div>
+          {isVoice ? (
+            <div className="asset-voice-bind">
+              <Field label="绑定角色音色" hint="一个角色只保留一个主音色；后续 TTS 配音默认使用它">
+                <select className="select" value="" onChange={(e) => void bindVoice(e.target.value)}>
+                  <option value="">选择角色…</option>
+                  {(allCharacters.data ?? []).map((character) => (
+                    <option key={character.id} value={character.id}>{character.name}</option>
+                  ))}
+                </select>
+              </Field>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <span className="dim" style={{ fontSize: 11 }}>当前绑定：</span>
+                {boundCharacters.length ? (
+                  boundCharacters.map((character) => <Badge key={character.id} tone="run">{character.name}</Badge>)
+                ) : (
+                  <span className="dim" style={{ fontSize: 11 }}>还没有角色使用这个音色</span>
+                )}
+                {boundCharacters.length ? (
+                  <button className="btn sm ghost" onClick={() => void unbindVoice()}>解除绑定</button>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="form-grid">
+              <Field label="资产分类">
+                <select
+                  className="select"
+                  value={detail.data.category ?? ''}
+                  onChange={(e) => void save({ category: (e.target.value || null) as AssetCategory | null })}
+                >
+                  <option value="">未分类</option>
+                  {(Object.keys(CATEGORY_META) as AssetCategory[]).map((key) => (
+                    <option key={key} value={key}>{CATEGORY_META[key].label}</option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="绑定角色">
+                <select
+                  className="select"
+                  value={detail.data.character_id ?? ''}
+                  onChange={(e) => void save({ character_id: e.target.value || null })}
+                >
+                  <option value="">不绑定</option>
+                  {(allCharacters.data ?? []).map((character) => (
+                    <option key={character.id} value={character.id}>{character.name}</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
 
           <div className="asset-usage">
             <div className="nd-section-title"><Wand2 size={12} /> 被引用（{detail.data.usage.length}）</div>
@@ -739,6 +834,111 @@ function AssetGenerateModal({
           <span>当前模型未接入真实通道，本次由<strong>演示引擎</strong>生成占位资产；到「设置 → 模型管理」配置后即可生成真实定妆照。</span>
         </div>
       ) : null}
+    </Modal>
+  );
+}
+
+function VoiceModal({
+  open,
+  project,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  project: ProjectSummary;
+  onClose: () => void;
+  onCreated: (asset: Asset) => void;
+}) {
+  const toast = useApp((s) => s.toast);
+  const [name, setName] = useState('');
+  const [provider, setProvider] = useState('ark');
+  const [voiceId, setVoiceId] = useState('');
+  const [language, setLanguage] = useState('zh-CN');
+  const [gender, setGender] = useState('女');
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setName('');
+    setProvider('ark');
+    setVoiceId('');
+    setLanguage('zh-CN');
+    setGender('女');
+    setDescription('');
+  }, [open]);
+
+  const submit = async () => {
+    if (!name.trim() || !voiceId.trim()) return;
+    setBusy(true);
+    try {
+      const asset = await api.voices.create(project.id, {
+        name: name.trim(),
+        provider,
+        voice_id: voiceId.trim(),
+        language,
+        gender,
+        description: description.trim(),
+      });
+      toast(`已创建音色「${asset.name}」`, 'ok');
+      onCreated(asset);
+      onClose();
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      width={560}
+      title="新建 TTS 音色"
+      description="音色是项目级资产：保存供应商与 voice_id，可绑定到角色，后续 TTS 配音直接复用。"
+      footer={
+        <>
+          <button className="btn ghost" onClick={onClose}>取消</button>
+          <div className="spacer" />
+          <button className="btn primary" disabled={!name.trim() || !voiceId.trim() || busy} onClick={() => void submit()}>
+            {busy ? <span className="spinner" /> : <Mic size={14} />} 创建音色
+          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        <Field label="音色名称">
+          <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：林见夏 · 清冷女声" />
+        </Field>
+        <Field label="供应商">
+          <select className="select" value={provider} onChange={(e) => setProvider(e.target.value)}>
+            <option value="ark">火山方舟 TTS</option>
+            <option value="openai">OpenAI 兼容 TTS</option>
+            <option value="custom">自定义服务</option>
+            <option value="demo">演示 / 占位</option>
+          </select>
+        </Field>
+      </div>
+      <Field label="音色 ID" hint="供应商侧的音色标识，例如 Ark voice_type 或 OpenAI voice">
+        <input className="input mono" value={voiceId} onChange={(e) => setVoiceId(e.target.value)} placeholder="例如 zh_female_qingleng_01" />
+      </Field>
+      <div className="form-grid">
+        <Field label="语言">
+          <input className="input" value={language} onChange={(e) => setLanguage(e.target.value)} placeholder="zh-CN" />
+        </Field>
+        <Field label="性别 / 音区">
+          <select className="select" value={gender} onChange={(e) => setGender(e.target.value)}>
+            <option value="女">女声</option>
+            <option value="男">男声</option>
+            <option value="童声">童声</option>
+            <option value="未指定">未指定</option>
+          </select>
+        </Field>
+      </div>
+      <Field label="音色描述 / 使用建议" hint="例如：清冷、克制、偏低音，适合雨夜独白">
+        <textarea className="textarea" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+      </Field>
     </Modal>
   );
 }

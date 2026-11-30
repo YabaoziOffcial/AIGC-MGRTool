@@ -329,6 +329,7 @@ export function seedDemoContent(projectId: string): void {
   });
 
   /* 示例角色：定妆照 = 各自的标准参考 */
+  const characterIds = new Map<string, string>();
   for (const name of ['林见夏', '陈默']) {
     const spec = ASSET_SPECS.find((item) => item.name === name);
     const assetId = spec ? assetIds.get(spec.key) : null;
@@ -347,6 +348,31 @@ export function seedDemoContent(projectId: string): void {
       baseTime,
     );
     run(database, 'UPDATE asset SET character_id = ?, is_canonical = 1 WHERE id = ?', characterId, assetId);
+    characterIds.set(name, characterId);
+  }
+
+  /* 示例音色资产：绑定到角色，供后续 TTS 使用 */
+  for (const [name, voiceId, gender, description] of [
+    ['林见夏', 'lin-jianxia-01', '女', '清冷、克制、偏低音，适合雨夜独白'],
+    ['陈默', 'chen-mo-01', '男', '低沉、沙哑、语速慢，适合沉默型男主'],
+  ] as const) {
+    const characterId = characterIds.get(name);
+    if (!characterId) continue;
+    const assetId = uid('ast_');
+    run(
+      database,
+      `INSERT INTO asset (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash,
+        source, category, role, character_id, is_canonical, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
+       VALUES (?, ?, 'audio', ?, '', NULL, NULL, NULL, NULL, NULL, NULL, 'generated', 'voice', 'tts', NULL, 0, ?, NULL, 'demo', ?, NULL, 'active', ?, ?)`,
+      assetId,
+      projectId,
+      `${name} · 音色`,
+      description,
+      JSON.stringify({ provider: 'demo', voice_id: voiceId, language: 'zh-CN', gender, description, sample_asset_id: null }),
+      baseTime,
+      baseTime,
+    );
+    run(database, 'UPDATE character SET voice_asset_id = ? WHERE id = ?', assetId, characterId);
   }
   run(database, 'UPDATE project SET cover_path = ? WHERE id = ?', 'assets/demo/alley-night.svg', projectId);
 

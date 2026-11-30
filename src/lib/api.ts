@@ -175,11 +175,19 @@ export const api = {
     },
   },
 
+  voices: {
+    list: (projectId: string) => request<Asset[]>('GET', `/api/projects/${projectId}/voices`),
+    create: (
+      projectId: string,
+      input: { name: string; provider: string; voice_id: string; language?: string; gender?: string; description?: string; sample_asset_id?: string },
+    ) => request<Asset>('POST', `/api/projects/${projectId}/voices`, input),
+  },
+
   characters: {
     list: (projectId: string) => request<CharacterSummary[]>('GET', `/api/projects/${projectId}/characters`),
-    create: (projectId: string, input: { name: string; description?: string; style_prompt?: string }) =>
+    create: (projectId: string, input: { name: string; description?: string; style_prompt?: string; voice_asset_id?: string | null }) =>
       request<CharacterSummary>('POST', `/api/projects/${projectId}/characters`, input),
-    update: (characterId: string, input: { name?: string; description?: string; style_prompt?: string }) =>
+    update: (characterId: string, input: { name?: string; description?: string; style_prompt?: string; voice_asset_id?: string | null }) =>
       request<CharacterSummary>('PATCH', `/api/characters/${characterId}`, input),
     remove: (characterId: string) => request<{ ok: boolean }>('DELETE', `/api/characters/${characterId}`),
     setCanonical: (characterId: string, assetId: string) =>

@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 
 const BASE = (process.env.AIGC_BASE_URL || 'http://127.0.0.1:4317').replace(/\/+$/, '');
 const DEFAULT_PROJECT = process.env.AIGC_PROJECT_ID || '';
-const SERVER_VERSION = '0.5.0';
+const SERVER_VERSION = '0.6.0';
 
 const TOOLS = [
   {
@@ -91,6 +91,40 @@ const TOOLS = [
         include_images: { type: 'boolean', description: '完成后是否把图片本体作为 MCP image content 返回（默认 false）' },
       },
       required: ['prompt'],
+    },
+  },
+  {
+    name: 'list_voices',
+    description: '列出项目 TTS 音色资产（供应商、voice_id、语言、绑定角色）。',
+    inputSchema: {
+      type: 'object',
+      properties: { project_id: { type: 'string' } },
+    },
+  },
+  {
+    name: 'create_voice',
+    description: '新建 TTS 音色资产：保存供应商与 voice_id，可绑定到角色，后续配音复用。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string' },
+        name: { type: 'string', description: '音色名称，例如「林见夏 · 清冷女声」' },
+        provider: { type: 'string', description: 'ark / openai / custom / demo' },
+        voice_id: { type: 'string', description: '供应商侧音色 ID' },
+        language: { type: 'string', description: '默认 zh-CN' },
+        gender: { type: 'string', description: '女 / 男 / 童声 / 未指定' },
+        description: { type: 'string', description: '音色描述与使用建议' },
+      },
+      required: ['name', 'voice_id'],
+    },
+  },
+  {
+    name: 'bind_character_voice',
+    description: '把 TTS 音色资产绑定为某个角色的主音色。',
+    inputSchema: {
+      type: 'object',
+      properties: { project_id: { type: 'string' }, character_id: { type: 'string' }, voice_asset_id: { type: 'string' } },
+      required: ['character_id', 'voice_asset_id'],
     },
   },
   {
@@ -430,6 +464,43 @@ async function callTool(name, args = {}) {
       }
     }
     return content;
+  }
+
+  if (name === 'list_voices') {
+    const projectId = await resolveProject(args);
+    const voices = await api('GET', `/api/projects/${encodeURIComponent(projectId)}/voices`);
+    const characters = await api('GET', `/api/projects/${encodeURIComponent(projectId)}/characters`);
+    return voices.map((voice) => {
+      let meta = {};
+      try { meta = JSON.parse(voice.params_json || '{}'); } catch { /* ignore */ }
+      return {
+        id: voice.id,
+        name: voice.name,
+        provider: meta.provider,
+        voice_id: meta.voice_id,
+        language: meta.language,
+        gender: meta.gender,
+        description: meta.description ?? voice.prompt,
+        bound_characters: characters.filter((character) => character.voice_asset_id === voice.id).map((character) => character.name),
+      };
+    });
+  }
+
+  if (name === 'create_voice') {
+    const projectId = await resolveProject(args);
+    return api('POST', `/api/projects/${encodeURIComponent(projectId)}/voices`, {
+      name: args.name,
+      provider: args.provider ?? 'custom',
+      voice_id: args.voice_id,
+      language: args.language ?? 'zh-CN',
+      gender: args.gender ?? '未指定',
+      description: args.description ?? '',
+    });
+  }
+
+  if (name === 'bind_character_voice') {
+    const projectId = await resolveProject(args);
+    return api('PATCH', `/api/characters/${encodeURIComponent(args.character_id)}`, { voice_asset_id: args.voice_asset_id });
   }
 
   if (name === 'list_chapters') {

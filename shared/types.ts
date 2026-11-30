@@ -15,7 +15,7 @@ export type TaskErrorCode = 'PARAM' | 'MODERATION' | 'NETWORK' | 'QUOTA';
 export type NodeType = 'text' | 'image' | 'video' | 'note' | 'upscale' | 'inpaint' | 'extract';
 export type NodeStatus = 'idle' | 'queued' | 'running' | 'done' | 'failed' | 'stale';
 export type AssetKind = 'image' | 'video' | 'audio' | 'frame' | 'text';
-export type AssetCategory = 'character' | 'scene' | 'prop' | 'style' | 'other';
+export type AssetCategory = 'character' | 'scene' | 'prop' | 'style' | 'voice' | 'other';
 export type Channel = 'local' | 'cloud';
 export type ModelKind = 'image' | 'video' | 'llm' | 'tts';
 export type ModelStatus = 'ready' | 'demo' | 'not_installed' | 'needs_key';
@@ -106,6 +106,7 @@ export interface Character {
   description: string;
   style_prompt: string | null;
   canonical_asset_id: ID | null;
+  voice_asset_id: ID | null;
   created_at: Millis;
   updated_at: Millis;
 }
@@ -113,6 +114,7 @@ export interface Character {
 export interface CharacterSummary extends Character {
   asset_count: number;
   canonical_asset: Asset | null;
+  voice_asset: Asset | null;
 }
 
 export interface AssetUsage {
