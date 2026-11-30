@@ -294,6 +294,7 @@ export interface NodeData {
   model_key?: string;
   seed?: number | null;
   upscale?: number;
+  extract_at?: 'first' | 'last';
   inpaint_notes?: string;
   collapsed?: boolean;
   color?: string;
@@ -473,6 +474,7 @@ export interface ExportRecord {
   label: string;
   path: string;
   folder_path: string | null;
+  video_path: string | null;
   file_size: number;
   created_at: Millis;
   items: string[];

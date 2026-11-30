@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   Asset,
+  CameraSpec,
   Chapter,
   ExportInput,
   ExportRecord,
@@ -12,6 +13,7 @@ import { projectDir, toPosix } from './config.ts';
 import { all, db, getProjectRow, projectSummary, run } from './db.ts';
 import { renderScene } from './render.ts';
 import { createZip } from './zip.ts';
+import { burnSubtitles, concatClips, makeKenBurnsClip, mediaReady, normalizeClip, pixelSize, rasterizeSvg } from './media.ts';
 import { fileSize, hashString, now, safeJson, uid } from './util.ts';
 
 export interface ResolvedShot {
@@ -233,7 +235,111 @@ function escapeHtml(s: string): string {
   return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
-export function createExport(projectId: string, input: ExportInput): ExportRecord {
+function buildSrt(shots: ResolvedShot[]): string {
+  let cursor = 0;
+  const blocks: string[] = [];
+  for (const item of shots) {
+    const start = cursor;
+    cursor += item.duration * 1000;
+    if (!item.shot.dialogue) continue;
+    blocks.push(`${blocks.length + 1}\n${srtTime(start)} --> ${srtTime(cursor)}\n${item.shot.dialogue}\n`);
+  }
+  return blocks.join('\n');
+}
+
+/** 用 sharp + ffmpeg 合成真实 mp4：已有真实视频直接规整，演示版本走静态图 + Ken Burns。 */
+async function composeFilm(projectId: string, root: string, shots: ResolvedShot[], projectRatio: string, srtText: string): Promise<string | null> {
+  if (!mediaReady() || shots.length === 0) return null;
+  const tmp = path.join(root, '.media-tmp');
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  const { w, h } = pixelSize(projectRatio);
+  const clips: string[] = new Array(shots.length);
+  let nextIndex = 0;
+
+  const worker = async () => {
+    while (true) {
+      const i = nextIndex++;
+      if (i >= shots.length) return;
+      const item = shots[i];
+      const clip = path.join(tmp, `clip-${pad(i + 1, 3)}.mp4`);
+      let produced = false;
+      const version = item.version;
+
+      if (version?.video_path && /\.(mp4|webm|mov|m4v)$/i.test(version.video_path)) {
+        const abs = path.join(projectDir(projectId), version.video_path);
+        if (fs.existsSync(abs)) {
+          await normalizeClip({ input: abs, outMp4: clip, durationSec: item.duration, width: w, height: h });
+          produced = true;
+        }
+      }
+
+      if (!produced) {
+        let pngAbs: string | null = null;
+        if (version?.poster_path?.toLowerCase().endsWith('.png')) {
+          const abs = path.join(projectDir(projectId), version.poster_path);
+          if (fs.existsSync(abs)) pngAbs = abs;
+        }
+        if (!pngAbs && version?.poster_path?.toLowerCase().endsWith('.svg')) {
+          const abs = path.join(projectDir(projectId), version.poster_path);
+          // 缓存：老 SVG 版本第一次导出时栅格化到 thumbs/，后续复用
+          const cached = path.join(projectDir(projectId), 'thumbs', `${version.id}.png`);
+          if (fs.existsSync(cached)) {
+            pngAbs = cached;
+          } else if (fs.existsSync(abs)) {
+            fs.mkdirSync(path.dirname(cached), { recursive: true });
+            await rasterizeSvg(fs.readFileSync(abs, 'utf8'), cached, w, h);
+            pngAbs = cached;
+          }
+        }
+        if (!pngAbs) {
+          const svg = renderScene({
+            prompt: item.shot.prompt,
+            ratio: item.shot.aspect_ratio,
+            seed: hashString(item.shot.prompt + item.shot.id),
+            styleId: null,
+            animated: false,
+            label: `DEMO · E${pad(item.chapter.no)} S${pad(item.index)}`,
+          });
+          pngAbs = path.join(tmp, `still-${i}.png`);
+          await rasterizeSvg(svg, pngAbs, w, h);
+        }
+        const camera = item.shot.camera_json ? safeJson<CameraSpec | null>(item.shot.camera_json, null) : null;
+        await makeKenBurnsClip({
+          inputPng: pngAbs,
+          outMp4: clip,
+          durationSec: item.duration,
+          width: w,
+          height: h,
+          camera: camera ?? { move: 'push_in', speed: 0.5 },
+        });
+      }
+      clips[i] = clip;
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: Math.min(3, shots.length) }, () => worker()));
+
+    const joined = path.join(tmp, 'joined.mp4');
+    await concatClips(clips, joined, tmp);
+    const finalAbs = path.join(root, '成片.mp4');
+    if (srtText.trim()) {
+      const srtAbs = path.join(tmp, '字幕.srt');
+      fs.writeFileSync(srtAbs, srtText, 'utf8');
+      const burned = path.join(tmp, '成片-字幕.mp4');
+      await burnSubtitles(joined, srtAbs, burned);
+      fs.copyFileSync(burned, finalAbs);
+    } else {
+      fs.copyFileSync(joined, finalAbs);
+    }
+    return toPosix(path.relative(projectDir(projectId), finalAbs));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+export async function createExport(projectId: string, input: ExportInput): Promise<ExportRecord> {
   const project = getProjectRow(projectId);
   if (!project) throw new Error('项目不存在');
   const summary = projectSummary(project);
@@ -305,18 +411,10 @@ export function createExport(projectId: string, input: ExportInput): ExportRecor
     entries.push({ name: '分镜表.csv', data: csv });
   }
 
+  const srtText = buildSrt(shots);
   if (items.has('srt')) {
-    let cursor = 0;
-    const blocks: string[] = [];
-    shots.forEach((item, i) => {
-      const start = cursor;
-      cursor += item.duration * 1000;
-      if (!item.shot.dialogue) return;
-      blocks.push(`${blocks.length + 1}\n${srtTime(start)} --> ${srtTime(cursor)}\n${item.shot.dialogue}\n`);
-    });
-    const srt = blocks.join('\n');
-    fs.writeFileSync(path.join(root, '字幕.srt'), srt, 'utf8');
-    entries.push({ name: '字幕.srt', data: srt });
+    fs.writeFileSync(path.join(root, '字幕.srt'), srtText, 'utf8');
+    entries.push({ name: '字幕.srt', data: srtText });
   }
 
   if (items.has('lines')) {
@@ -378,6 +476,21 @@ export function createExport(projectId: string, input: ExportInput): ExportRecor
     entries.push({ name: '成片.html', data: html });
   }
 
+  let videoRel: string | null = null;
+  if ((items.has('animatic') || items.has('html')) && shots.length) {
+    const startedAt = Date.now();
+    try {
+      videoRel = await composeFilm(projectId, root, shots, project.aspect_ratio, srtText);
+      if (videoRel) {
+        const abs = path.join(projectDir(projectId), videoRel);
+        entries.push({ name: '成片.mp4', data: fs.readFileSync(abs) });
+        console.log(`[export] 成片.mp4 完成，用时 ${((Date.now() - startedAt) / 1000).toFixed(1)}s，${fileSize(abs)} bytes`);
+      }
+    } catch (err) {
+      console.warn('[export] mp4 合成失败，仍导出 HTML / 素材：', (err as Error).message.slice(0, 300));
+    }
+  }
+
   const readme = [
     `# ${project.name} · 交付包`,
     '',
@@ -386,15 +499,18 @@ export function createExport(projectId: string, input: ExportInput): ExportRecor
     `总时长：${fmtDuration(shots.reduce((s, i) => s + i.duration, 0))}`,
     '',
     '包含文件：',
+    ...(videoRel ? ['  成片.mp4         按分镜顺序合成、字幕已烧录的成片（ffmpeg）'] : []),
     '  成片.html        动态分镜播放器（双击用浏览器打开，可播放/逐条切换）',
     '  分镜表.csv       编号/场景/台词/提示词/时长/模型/版本文件（Excel 可直接打开）',
     '  字幕.srt         按分镜时长生成的字幕',
     '  台词.txt         纯台词清单',
     '  素材清单.json    分镜与素材的来源、提示词、参数快照',
-    '  shots/           每条分镜的画面（演示渲染）',
+    '  shots/           每条分镜的画面（演示渲染静帧）',
     '',
-    '说明：当前版本由内置演示引擎产出动态分镜（SVG 动画），用于确认节奏与镜头衔接；',
-    '接入真实模型与 ffmpeg 后可导出 mp4 成片（见项目 TODO / 路线图）。',
+    videoRel
+      ? '说明：成片.mp4 由 sharp + ffmpeg 在本机合成；演示引擎产物用静帧 + 运镜补齐为视频，'
+      : '说明：当前环境未启用 ffmpeg，成片以 HTML 播放器交付；安装媒体依赖后重新导出即可生成 mp4。',
+    '接入真实模型后同样的任务与版本结构可直接输出真实素材。',
     '',
   ].join('\n');
   fs.writeFileSync(path.join(root, 'README.txt'), readme, 'utf8');
@@ -411,18 +527,20 @@ export function createExport(projectId: string, input: ExportInput): ExportRecor
     label: zipName,
     path: toPosix(path.relative(projectDir(projectId), zipPath)),
     folder_path: toPosix(path.relative(projectDir(projectId), root)),
+    video_path: videoRel,
     file_size: fileSize(zipPath),
     created_at: now(),
     items: [...items],
   };
   run(
     db(projectId),
-    'INSERT INTO delivery (id, project_id, label, path, folder_path, file_size, items, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO delivery (id, project_id, label, path, folder_path, video_path, file_size, items, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     record.id,
     projectId,
     record.label,
     record.path,
     record.folder_path,
+    record.video_path,
     record.file_size,
     JSON.stringify(record.items),
     record.created_at,

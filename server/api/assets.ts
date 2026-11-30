@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Asset, AssetDetail, AssetUsage, Tag } from '../../shared/types.ts';
 import { ensureProjectDirs, projectDir, toPosix } from '../config.ts';
+import { extractFrame, imageMeta, makeThumbnail, mediaReady, probeVideo } from '../media.ts';
 import { all, db, get, listProjectIds, run, updateProjectJson } from '../db.ts';
 import { delRoute, getRoute, patchRoute, postRoute } from '../http.ts';
 import { publish } from '../events.ts';
@@ -114,7 +115,7 @@ export function registerAssetRoutes(): void {
     return withTags(params.id, rows);
   });
 
-  postRoute('/api/projects/:id/assets/upload', ({ params, url, rawBody, req }) => {
+  postRoute('/api/projects/:id/assets/upload', async ({ params, url, rawBody, req }) => {
     const database = db(params.id);
     const rawName = String(url.searchParams.get('name') ?? 'import.bin');
     const ext = path.extname(rawName).toLowerCase();
@@ -141,17 +142,50 @@ export function registerAssetRoutes(): void {
     const name = String(url.searchParams.get('display_name') ?? path.basename(rawName, ext));
     const prompt = url.searchParams.get('prompt') ?? null;
     const t = now();
+    let width: number | null = null;
+    let height: number | null = null;
+    let durationMs: number | null = null;
+    let thumbRel = rel;
+    if (mediaReady()) {
+      try {
+        ensureProjectDirs(params.id);
+        if (kind === 'image' || kind === 'frame') {
+          const info = await imageMeta(abs);
+          width = info.width;
+          height = info.height;
+          const thumbAbs = path.join(projectDir(params.id), 'thumbs', `${id}.jpg`);
+          await makeThumbnail(abs, thumbAbs);
+          thumbRel = toPosix(path.relative(projectDir(params.id), thumbAbs));
+        } else if (kind === 'video') {
+          const info = await probeVideo(abs);
+          durationMs = info.duration ? Math.round(info.duration * 1000) : null;
+          width = info.width;
+          height = info.height;
+          const thumbAbs = path.join(projectDir(params.id), 'thumbs', `${id}.jpg`);
+          const ok = await extractFrame(abs, thumbAbs, Math.min(1, Math.max(0.1, info.duration * 0.2)), 720);
+          if (ok) thumbRel = toPosix(path.relative(projectDir(params.id), thumbAbs));
+        } else if (kind === 'audio') {
+          const info = await probeVideo(abs);
+          durationMs = info.duration ? Math.round(info.duration * 1000) : null;
+        }
+      } catch (mediaErr) {
+        console.warn('[media] 素材元信息处理失败：', (mediaErr as Error).message.slice(0, 200));
+      }
+    }
     run(
       database,
       `INSERT INTO asset (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash,
         source, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, 'imported', ?, NULL, NULL, NULL, NULL, 'active', ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'imported', ?, NULL, NULL, NULL, NULL, 'active', ?, ?)`,
       id,
       params.id,
       kind,
       name,
       rel,
-      rel,
+      thumbRel,
+      width,
+      height,
+      durationMs,
       rawBody.length,
       digest,
       prompt,

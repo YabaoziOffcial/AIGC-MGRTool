@@ -35,9 +35,9 @@ function requireProjectId(url: URL): string {
 }
 
 function exportRecords(projectId: string): ExportRecord[] {
-  return all<{ id: string; project_id: string; label: string; path: string; folder_path: string | null; file_size: number; items: string; created_at: number }>(
+  return all<{ id: string; project_id: string; label: string; path: string; folder_path: string | null; video_path: string | null; file_size: number; items: string; created_at: number }>(
     db(projectId),
-    'SELECT id, project_id, label, path, folder_path, file_size, items, created_at FROM delivery WHERE project_id = ? ORDER BY created_at DESC LIMIT 50',
+    'SELECT id, project_id, label, path, folder_path, video_path, file_size, items, created_at FROM delivery WHERE project_id = ? ORDER BY created_at DESC LIMIT 50',
     projectId,
   ).map((row) => ({
     id: row.id,
@@ -45,6 +45,7 @@ function exportRecords(projectId: string): ExportRecord[] {
     label: row.label,
     path: row.path,
     folder_path: row.folder_path ?? null,
+    video_path: row.video_path ?? null,
     file_size: row.file_size,
     created_at: row.created_at,
     items: (() => {
@@ -145,12 +146,12 @@ export function registerSystemRoutes(): void {
   });
 
   /* ── 交付 ── */
-  postRoute('/api/projects/:id/exports', ({ params, body }) => {
+  postRoute('/api/projects/:id/exports', async ({ params, body }) => {
     const project = getProjectRow(params.id);
     if (!project) throw new ApiError(404, 'NOT_FOUND', '项目不存在');
     const input = (body ?? {}) as { items?: ExportRecord['items']; chapter_ids?: string[] };
     if (!input.items || !input.items.length) throw badRequest('至少选择一项交付物', 'items');
-    const record = createExport(params.id, { items: input.items as never, chapter_ids: input.chapter_ids });
+    const record = await createExport(params.id, { items: input.items as never, chapter_ids: input.chapter_ids });
     return record;
   });
 

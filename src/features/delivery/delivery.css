@@ -247,3 +247,12 @@
     grid-template-columns: 1fr;
   }
 }
+
+.delivery-video {
+  width: 100%;
+  max-height: 420px;
+  background: #050509;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+}
+

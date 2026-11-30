@@ -148,7 +148,8 @@ await fetch(`/api/projects/${pid}/assets/upload?name=${encodeURIComponent(file.n
 });
 ```
 
-支持扩展名：`.png .jpg .jpeg .webp .gif .svg .mp4 .webm .mov .mp3 .wav .m4a`（≤ 60MB）。
+
+图片会生成 JPG 缩略图与尺寸；视频会探测时长 / 分辨率并抽帧生成缩略图。
 
 ---
 
@@ -190,7 +191,7 @@ await fetch(`/api/projects/${pid}/assets/upload?name=${encodeURIComponent(file.n
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/projects/:id/exports` | `{items: ('animatic'\|'csv'\|'srt'\|'lines'\|'manifest')[], chapter_ids?}` |
+| POST | `/api/projects/:id/exports` | `{items: ('animatic'|'csv'|'srt'|'lines'|'manifest')[], chapter_ids?}`；会同步用 ffmpeg 合成 `成片.mp4`（约 10–60s） |
 | GET | `/api/projects/:id/exports` | 历史交付记录 |
 | DELETE | `/api/exports/:exportId?project_id` | 删除记录与 zip |
 
@@ -202,6 +203,7 @@ await fetch(`/api/projects/${pid}/assets/upload?name=${encodeURIComponent(file.n
   "label": "雨夜追光-20261130-1237-交付包.zip",
   "path": "exports/雨夜追光-20261130-1237-交付包.zip",
   "folder_path": "exports/20261130-1237-雨夜追光",
+  "video_path": "exports/20261130-1237-雨夜追光/成片.mp4",
   "file_size": 710743,
   "items": ["animatic", "csv", "srt", "lines", "manifest"],
   "created_at": 1796013464460

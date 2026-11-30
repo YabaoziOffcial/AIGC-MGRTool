@@ -26,11 +26,13 @@ export function db(projectId: string): DatabaseSync {
   database.exec('PRAGMA journal_mode = WAL;');
   database.exec('PRAGMA foreign_keys = ON;');
   database.exec(SCHEMA_SQL);
-  // 轻量前向兼容：老库补列（幂等）
-  try {
-    database.exec('ALTER TABLE delivery ADD COLUMN folder_path TEXT');
-  } catch {
-    /* 列已存在 */
+  // 轻量前向兼容：老库补列（每列独立幂等）
+  for (const column of ['folder_path', 'video_path']) {
+    try {
+      database.exec(`ALTER TABLE delivery ADD COLUMN ${column} TEXT`);
+    } catch {
+      /* 列已存在 */
+    }
   }
   const current = Number((database.prepare('PRAGMA user_version').get() as { user_version?: number })?.user_version ?? 0);
   if (current < SCHEMA_VERSION) {

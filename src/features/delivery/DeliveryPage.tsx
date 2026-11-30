@@ -24,7 +24,7 @@ import './delivery.css';
 type ItemKey = 'animatic' | 'csv' | 'srt' | 'lines' | 'manifest';
 
 const ITEMS: { key: ItemKey; label: string; desc: string; icon: React.ReactNode }[] = [
-  { key: 'animatic', label: '成片播放器（动态分镜）', desc: 'HTML 播放器：逐条播放、字幕、镜头切换，用于确认节奏', icon: <Play size={15} /> },
+  { key: 'animatic', label: '成片 mp4 + 动态分镜', desc: 'ffmpeg 合成 mp4（字幕烧录），同时保留 HTML 播放器兜底', icon: <Play size={15} /> },
   { key: 'csv', label: '分镜表 CSV', desc: '集号 / 镜头号 / 场景 / 台词 / 提示词 / 时长 / 模型 / 文件路径', icon: <FileSpreadsheet size={15} /> },
   { key: 'srt', label: '字幕 SRT', desc: '按分镜与台词自动生成时间轴，可直接导入剪辑软件', icon: <Subtitles size={15} /> },
   { key: 'lines', label: '台词 TXT', desc: '纯台词清单，便于配音与校对', icon: <FileText size={15} /> },
@@ -104,6 +104,7 @@ export function DeliveryPage({ project, chapters }: { project: ProjectSummary; c
   };
 
   const previewUrl = result?.folder_path ? fileUrl(project.id, `${result.folder_path}/成片.html`) : null;
+  const videoUrl = result?.video_path ? fileUrl(project.id, result.video_path) : null;
   const downloadUrl = result ? fileUrl(project.id, result.path, true) : null;
 
   return (
@@ -170,10 +171,10 @@ export function DeliveryPage({ project, chapters }: { project: ProjectSummary; c
             </div>
             <button className="btn primary block lg" onClick={runExport} disabled={busy || !items.size}>
               {busy ? <span className="spinner" /> : <Package size={15} />}
-              {busy ? '正在打包…' : '生成交付包'}
+              {busy ? '正在打包并合成 mp4…' : '生成交付包'}
             </button>
             <span className="dim" style={{ fontSize: 10.5, textAlign: 'center' }}>
-              当前为演示渲染产物（SVG 动态分镜）；接入 ffmpeg 后可导出 mp4 成片。
+              含 mp4 合成时可能需要 30–60 秒；演示产物会以静帧 + 运镜补齐为视频并烧录字幕。
             </span>
           </div>
         </section>
@@ -199,7 +200,7 @@ export function DeliveryPage({ project, chapters }: { project: ProjectSummary; c
                   </a>
                 </div>
                 <div className="package-files">
-                  {['成片.html', '分镜表.csv', '字幕.srt', '台词.txt', '素材清单.json', 'shots/'].map((file) => (
+                  {[...(result.video_path ? ['成片.mp4'] : []), '成片.html', '分镜表.csv', '字幕.srt', '台词.txt', '素材清单.json', 'shots/'].map((file) => (
                     <span key={file} className="package-file">
                       {file}
                     </span>
@@ -214,7 +215,11 @@ export function DeliveryPage({ project, chapters }: { project: ProjectSummary; c
                       <ExternalLink size={12} /> 新窗口打开
                     </a>
                   </div>
-                  {previewOpen && previewUrl ? <iframe title="成片预览" src={previewUrl} className="delivery-frame" /> : null}
+                  {previewOpen && videoUrl ? (
+                    <video className="delivery-video" src={videoUrl} controls playsInline preload="metadata" />
+                  ) : previewOpen && previewUrl ? (
+                    <iframe title="成片预览" src={previewUrl} className="delivery-frame" />
+                  ) : null}
                 </div>
               </div>
             </div>
@@ -244,8 +249,8 @@ export function DeliveryPage({ project, chapters }: { project: ProjectSummary; c
                     <span className="dim">{formatDateTime(record.created_at)} · {formatBytes(record.file_size)}</span>
                   </div>
                   <div className="spacer" />
-                  {record.folder_path ? (
-                    <a className="icon-btn" href={fileUrl(project.id, `${record.folder_path}/成片.html`)} target="_blank" rel="noreferrer" title="打开成片">
+                  {record.video_path || record.folder_path ? (
+                    <a className="icon-btn" href={fileUrl(project.id, record.video_path ?? `${record.folder_path}/成片.html`)} target="_blank" rel="noreferrer" title="打开成片">
                       <ExternalLink size={14} />
                     </a>
                   ) : null}

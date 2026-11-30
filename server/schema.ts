@@ -238,6 +238,7 @@ CREATE TABLE IF NOT EXISTS delivery (
   label      TEXT NOT NULL,
   path       TEXT NOT NULL,
   folder_path TEXT,
+  video_path TEXT,
   file_size  INTEGER NOT NULL DEFAULT 0,
   items      TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL

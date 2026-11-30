@@ -36,15 +36,16 @@ Copy-Item (Join-Path $repo "README.md") (Join-Path $stage "app\README.md")
 Copy-Item (Join-Path $repo "LICENSE") (Join-Path $stage "app\LICENSE")
 Copy-Item $NodeExe (Join-Path $stage "node.exe")
 
-$appPkg = @{
-  name        = "xuguang-studio"
-  version     = $Version
-  private     = $true
-  type        = "module"
-  description = "叙光 Studio · 本地 AIGC 短剧制片台（便携版）"
-  engines     = @{ node = ">=22.13" }
-} | ConvertTo-Json -Depth 4
-[IO.File]::WriteAllText((Join-Path $stage "app\package.json"), $appPkg, (New-Object System.Text.UTF8Encoding($false)))
+# 运行期依赖（sharp / @ffmpeg-installer）随包安装，保证双击即用
+Copy-Item (Join-Path $repo "package.json") (Join-Path $stage "app\package.json")
+Copy-Item (Join-Path $repo "package-lock.json") (Join-Path $stage "app\package-lock.json")
+Write-Host "==> 安装运行时依赖（sharp + ffmpeg，约 120MB）" -ForegroundColor Cyan
+Push-Location (Join-Path $stage "app")
+try {
+  npm ci --omit=dev --no-audit --no-fund
+} finally {
+  Pop-Location
+}
 
 $launcher = @'
 @echo off
@@ -102,9 +103,10 @@ $readme = @"
 
 【注意】
   · 只监听本机 127.0.0.1:4317，不要在公网暴露。
-  · 生成画面为演示渲染（程序化 SVG 静帧 / 动态预览），不是真实 AI 出图，
-    这是为了让整条链路在无模型、无 API Key 时也能完整跑通。
-    真实模型与 ffmpeg 合成在下一批计划中（见仓库 TODO.md）。
+  · 生成画面为演示渲染（程序化静帧），再由本机 sharp + ffmpeg 编码成 mp4；
+    不是真实 AI 出图，这是为了让整条链路在无模型、无 API Key 时也能完整跑通。
+    真实模型接入见仓库 TODO.md。
+  · 首次导出成片 mp4 需要几十秒；再次导出会复用缩略图缓存，速度更快。
   · 如果 4317 端口被占用，请先关闭占用程序（或修改 bat 里的 PORT）。
 
 【卸载】
@@ -130,7 +132,15 @@ This portable build bundles the following third-party components:
    Copyright (c) Lucide Contributors. ISC License.
    https://github.com/lucide-icons/lucide/blob/main/LICENSE
 
-4) Vite (build-time only)
+4) sharp (libvips)
+   Copyright (c) Lovell Fuller and contributors. Apache-2.0 License.
+   https://github.com/lovell/sharp
+
+5) FFmpeg (ffmpeg.exe, via @ffmpeg-installer/ffmpeg)
+   Copyright (c) FFmpeg developers. GPL/LGPL (build-specific).
+   https://ffmpeg.org/legal.html
+
+6) Vite (build-time only)
    Copyright (c) Evan You and Vite contributors. MIT License.
 
 Application code: MIT (see app/LICENSE).

@@ -6,6 +6,7 @@ import { projectDir, toPosix, ensureProjectDirs } from './config.ts';
 import { all, db, get, getProjectRow, listProjectIds, readAppSettings, run } from './db.ts';
 import { publish } from './events.ts';
 import { renderScene } from './render.ts';
+import { mediaReady, pixelSize, rasterizeSvg, makeKenBurnsClip, probeVideo, extractFrame } from './media.ts';
 import { now, safeJson, uid, clamp } from './util.ts';
 
 export interface ShotParams {
@@ -35,6 +36,8 @@ export interface NodeParams {
   node_type: string;
   upscale?: number;
   source_asset_id?: string | null;
+  source_video_path?: string | null;
+  extract_at?: 'first' | 'last';
   count?: number;
   demo?: boolean;
   force_error?: TaskErrorCode;
@@ -66,9 +69,10 @@ export function ratioSize(ratio: AspectRatio): { w: number; h: number; label: st
 export function plannedDurationMs(type: string, modelKey: string | null, durationSec?: number): number {
   const model = modelOf(modelKey);
   const base = Math.max(2, model.eta_sec);
-  if (type === 'video_gen') return (base + Math.min(8, (durationSec ?? 5) * 0.6)) * 1000;
-  if (type === 'image_gen') return base * 1000;
-  return Math.max(2.5, base * 0.7) * 1000;
+  const encodeOverhead = mediaReady() ? (type === 'video_gen' ? 5 : 3) : 0;
+  if (type === 'video_gen') return (base + Math.min(8, (durationSec ?? 5) * 0.6) + encodeOverhead) * 1000;
+  if (type === 'image_gen') return (base + encodeOverhead) * 1000;
+  return Math.max(2.5, base * 0.7 + encodeOverhead * 0.6) * 1000;
 }
 
 export function taskCountsFor(projectId: string | null): TaskCounts {
@@ -372,7 +376,7 @@ async function progressTask(plan: ActivePlan): Promise<void> {
   const ratio = clamp(elapsed / plan.plannedMs, 0, 1);
   if (ratio >= 1) {
     active.delete(plan.taskId);
-    finalizeTask(plan.projectId, task);
+    await finalizeTask(plan.projectId, task);
     return;
   }
   let stage: string;
@@ -407,6 +411,10 @@ function failTask(projectId: string, task: Task, code: TaskErrorCode, message: s
   publish({ type: 'task', project_id: projectId, task_id: task.id });
 }
 
+function absProjectFile(projectId: string, relPath: string): string {
+  return path.join(projectDir(projectId), relPath);
+}
+
 function writeProjectFile(projectId: string, relPath: string, content: string): void {
   ensureProjectDirs(projectId);
   const abs = path.join(projectDir(projectId), relPath);
@@ -419,7 +427,7 @@ function studioStyle(projectId: string): string | null {
   return project?.style_preset ?? null;
 }
 
-function finalizeTask(projectId: string, task: Task): void {
+async function finalizeTask(projectId: string, task: Task): Promise<void> {
   const database = db(projectId);
   const params = safeJson<ShotParams & NodeParams>(task.params_json, {} as ShotParams & NodeParams);
   const model = modelOf(params.model_key);
@@ -469,16 +477,43 @@ function finalizeTask(projectId: string, task: Task): void {
         animated: false,
         label: `DEMO · ${model.name} · ${duration}s`,
       });
-      const relVideo = `renders/shots/${shot.id}/${versionId}.svg`;
-      const relPoster = `renders/shots/${shot.id}/${versionId}-poster.svg`;
-      writeProjectFile(projectId, relVideo, svg);
-      writeProjectFile(projectId, relPoster, poster);
+      const svgRel = `renders/shots/${shot.id}/${versionId}.svg`;
+      const posterSvgRel = `renders/shots/${shot.id}/${versionId}-poster.svg`;
+      writeProjectFile(projectId, svgRel, svg);
+      writeProjectFile(projectId, posterSvgRel, poster);
+      let relVideo = svgRel;
+      let relPoster = posterSvgRel;
+      let mediaInfo: Record<string, unknown> | null = null;
+      if (mediaReady()) {
+        try {
+          run(database, "UPDATE task SET stage = '编码中', progress = 0.95 WHERE id = ?", task.id);
+          publish({ type: 'task', project_id: projectId, task_id: task.id });
+          const size = pixelSize(ratio);
+          const pngRel = `renders/shots/${shot.id}/${versionId}-poster.png`;
+          await rasterizeSvg(poster, absProjectFile(projectId, pngRel), size.w, size.h);
+          const mp4Rel = `renders/shots/${shot.id}/${versionId}.mp4`;
+          await makeKenBurnsClip({
+            inputPng: absProjectFile(projectId, pngRel),
+            outMp4: absProjectFile(projectId, mp4Rel),
+            durationSec: duration,
+            width: size.w,
+            height: size.h,
+            camera,
+          });
+          relVideo = mp4Rel;
+          relPoster = pngRel;
+          mediaInfo = { engine: 'sharp+ffmpeg', fps: 24, width: size.w, height: size.h };
+        } catch (mediaErr) {
+          console.warn('[media] 分镜编码失败，回落到 SVG：', (mediaErr as Error).message.slice(0, 240));
+        }
+      }
       const snapshot = {
         ...params,
         seed,
         demo,
         frozen_at: now(),
         refs_snapshot: params.refs,
+        ...(mediaInfo ? { media: mediaInfo } : {}),
       };
       const cost = model.price_per_sec ? Number((model.price_per_sec * duration).toFixed(3)) : 0;
       run(
@@ -521,17 +556,79 @@ function finalizeTask(projectId: string, task: Task): void {
       const kind: 'image' | 'video' = task.type === 'video_gen' ? 'video' : 'image';
       const versionId = uid('nver_');
       const style = params.style_id ?? studioStyle(projectId);
-      const svg = renderScene({
-        prompt,
-        ratio,
-        seed,
-        styleId: style,
-        animated: kind === 'video',
-        durationSec: params.duration_sec ?? 5,
-        label: `DEMO · ${model.name}${params.upscale ? ` · ${params.upscale}×` : ''}`,
-      });
-      const rel = `renders/canvas/${node.id}/${versionId}.svg`;
-      writeProjectFile(projectId, rel, svg);
+      const size = pixelSize(ratio);
+      const duration = params.duration_sec ?? 5;
+      let fileRel = `renders/canvas/${node.id}/${versionId}.svg`;
+      let thumbRel = fileRel;
+      let finalKind: 'image' | 'video' = kind;
+      let extracted = false;
+
+      if (task.type === 'extract' && mediaReady()) {
+        let absSrc: string | null = null;
+        if (params.source_video_path && /\.(mp4|webm|mov|m4v)$/i.test(params.source_video_path)) {
+          absSrc = absProjectFile(projectId, params.source_video_path);
+        } else if (params.source_asset_id) {
+          const source = get<{ kind: string; file_path: string }>(database, 'SELECT kind, file_path FROM asset WHERE id = ?', params.source_asset_id);
+          if (source && source.kind === 'video') absSrc = absProjectFile(projectId, source.file_path);
+        }
+        if (absSrc && fs.existsSync(absSrc)) {
+          try {
+            run(database, "UPDATE task SET stage = '抽帧中', progress = 0.95 WHERE id = ?", task.id);
+            publish({ type: 'task', project_id: projectId, task_id: task.id });
+            const probe = await probeVideo(absSrc);
+            const at = params.extract_at === 'last' ? Math.max(0.05, probe.duration - 0.2) : Math.min(0.2, probe.duration / 2);
+            const pngRel = `renders/canvas/${node.id}/${versionId}-frame.png`;
+            const ok = await extractFrame(absSrc, absProjectFile(projectId, pngRel), at, size.w);
+            if (!ok) throw new Error('抽帧失败');
+            fileRel = pngRel;
+            thumbRel = pngRel;
+            finalKind = 'image';
+            extracted = true;
+          } catch (err) {
+            console.warn('[media] 抽帧失败，回落到演示静帧：', (err as Error).message.slice(0, 240));
+          }
+        }
+      }
+
+      if (!extracted) {
+        const svg = renderScene({
+          prompt,
+          ratio,
+          seed,
+          styleId: style,
+          animated: kind === 'video',
+          durationSec: duration,
+          label: `DEMO · ${model.name}${params.upscale ? ` · ${params.upscale}×` : ''}`,
+        });
+        writeProjectFile(projectId, fileRel, svg);
+        if (mediaReady()) {
+          try {
+            run(database, "UPDATE task SET stage = '编码中', progress = 0.95 WHERE id = ?", task.id);
+            publish({ type: 'task', project_id: projectId, task_id: task.id });
+            const pngRel = `renders/canvas/${node.id}/${versionId}.png`;
+            await rasterizeSvg(svg, absProjectFile(projectId, pngRel), size.w, size.h);
+            if (kind === 'video') {
+              const mp4Rel = `renders/canvas/${node.id}/${versionId}.mp4`;
+              await makeKenBurnsClip({
+                inputPng: absProjectFile(projectId, pngRel),
+                outMp4: absProjectFile(projectId, mp4Rel),
+                durationSec: duration,
+                width: size.w,
+                height: size.h,
+                camera: null,
+              });
+              fileRel = mp4Rel;
+              thumbRel = pngRel;
+            } else {
+              fileRel = pngRel;
+              thumbRel = pngRel;
+            }
+          } catch (err) {
+            console.warn('[media] 节点编码失败，回落到 SVG：', (err as Error).message.slice(0, 240));
+          }
+        }
+      }
+
       database.exec('BEGIN');
       try {
         run(database, 'UPDATE node_version SET selected = 0 WHERE node_id = ?', node.id);
@@ -541,10 +638,10 @@ function finalizeTask(projectId: string, task: Task): void {
            VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?)`,
           versionId,
           node.id,
-          kind,
-          rel,
-          rel,
-          JSON.stringify({ ...params, seed, demo, frozen_at: now() }),
+          finalKind,
+          fileRel,
+          thumbRel,
+          JSON.stringify({ ...params, seed, demo, frozen_at: now(), extracted }),
           now(),
         );
         run(database, "UPDATE node SET status = 'done', updated_at = ? WHERE id = ?", now(), node.id);

@@ -28,6 +28,7 @@
 | Zustand + 显式 hooks | 不引入查询库；SSE 事件驱动的「版本号失效重拉」足够 |
 | 自绘画布（DOM + SVG） | 完全掌控拖拽 / 连线 / 框选 / 小地图；避免 React Flow 的心智与性能负担 |
 | SSE | 服务端 → 客户端单向推送即可，断线自动重连 |
+| 媒体 | sharp + @ffmpeg-installer/ffmpeg | 预编译 / 静态二进制；栅格化、运镜、拼接、抽帧、字幕烧录 |
 
 ## 3. 运行时拓扑
 
@@ -38,7 +39,7 @@
   │  EventSource /api/tasks │  ├─ HTTP 路由 + 静态文件      │
   │◀────────────────────────┤  ├─ SQLite (每个项目一个 db)   │
   │                         │  ├─ 任务引擎 (450ms tick)    │
-  │  <img>/<iframe> /files  │  └─ 演示渲染器 / 导出器      │
+  │  <img>/<video>/<iframe> │  └─ 演示渲染器 / 媒体 / 导出器 │
   └────────────────────────▶│                              │
                             └──────────────┬───────────────┘
                                            │
@@ -57,9 +58,9 @@
 | `server/config.ts` | 数据根目录、项目子目录、安全路径解析、文件 URL |
 | `server/schema.ts` | 统一 DDL（唯一真源，`docs/schema.sql` 由它生成） |
 | `server/db.ts` | 连接缓存、迁移、事务助手、项目统计、app 设置、延迟删除 |
-| `server/tasks.ts` | 队列引擎、幂等、进度阶段、失败分类、产物落盘、对账、取消/重试 |
-| `server/render.ts` | 演示渲染器：提示词 → 构图 / 调色 / 动效 → SVG |
-| `server/export.ts` | 交付包：CSV / SRT / 台词 / 素材清单 / 成片播放器 / ZIP |
+| `server/tasks.ts` | 队列引擎、幂等、进度阶段、失败分类、产物落盘（含 mp4 编码）、对账、取消/重试 |
+| `server/media.ts` | sharp 栅格化、ffmpeg 运镜编码 / 拼接 / 抽帧 / 字幕烧录 / 视频探测 |
+| `server/export.ts` | 交付包：mp4 成片 / HTML 播放器 / CSV / SRT / 台词 / 素材清单 / ZIP |
 | `server/zip.ts` | 极简 store-only ZIP（无依赖） |
 | `server/refs.ts` | `@资产` 解析与引用同步 |
 | `server/events.ts` | SSE 广播（task / shot / node / asset / project / toast） |
@@ -116,16 +117,18 @@ enqueue → queued → running → done
 
 `reconcileOnBoot()` 把 `running` 任务置为 `interrupted`，目标状态回退为 `failed`，UI 可一键重试；`queued` 任务保留并继续执行。草稿项目 / 被删任务不会产生孤儿版本。
 
-## 7. 演示渲染引擎
+## 7. 演示渲染与媒体流水线
 
 `renderScene({ prompt, ratio, seed, styleId, animated, durationSec, camera })`
 
 1. 关键词识别场景主题：雨夜 / 黄昏 / 雾山 / 海 / 室内 / 人物 → 调色板与构图。
 2. 分层绘制：天空渐变、光晕、云、山脊 / 城市天际线、湿地面反光、路灯、主体剪影、雨线 / 光斑、胶片颗粒、暗角。
-3. 生成 `1280×720` / `720×1280` 等比例 SVG；视频版本附加 SMIL 动画（推拉 / 平移、光斑脉动）。
-4. 种子来自 `shot_id + 版本号`，可复现；每张图左下角有轻量 `DEMO · SEED` 标记。
+3. 生成 `1280×720` / `720×1280` 等比例 SVG；种子来自 `shot_id + 版本号`，可复现。
+4. **媒体流水线**（`server/media.ts`）：sharp 把静帧栅格化为 PNG → ffmpeg 用 `zoompan` 生成 24fps H.264 片段（推近 / 拉远 / 摇移 / 环绕）→ 版本落 `video_path=.mp4`、`poster_path=.png`。
+5. 生成任务在 95% 阶段切到「编码中」，编码完成后才写版本并置为 done；编码失败会自动回落到 SVG 版本，不阻断任务。
+6. 真实视频上传会探测时长 / 尺寸并抽帧生成缩略图；画布「视频抽帧」节点可直接从上游真实视频取首 / 尾帧。
 
-它是**可替换的边界**：接入真实模型时保持 `file_path` + `params_json` 语义，不改表结构。失败注入通过提示词标记 `[fail:MODERATION]` 等，仅用于演示错误形态。
+`render.ts` 是**可替换的边界**：接入真实模型时保持 `file_path` + `params_json` 语义，任务、版本、交付结构不变。失败注入通过提示词标记 `[fail:MODERATION]` 等，仅用于演示错误形态。
 
 ## 8. 前端结构
 
@@ -156,6 +159,7 @@ src/
 
 ```
 exports/<时间戳>-<项目名>/
+  成片.mp4         按分镜顺序拼接、统一 720p / 24fps、字幕烧录（无音轨）
   成片.html        动态分镜播放器（内联样式与脚本，双击可看）
   分镜表.csv        UTF-8 BOM，Excel 可直接打开
   字幕.srt          按分镜时长累计生成
@@ -166,7 +170,8 @@ exports/<时间戳>-<项目名>/
 exports/<项目名>-<时间戳>-交付包.zip
 ```
 
-ZIP 使用 store-only 实现（`server/zip.ts`），避免引入 archiver 依赖。
+合成策略：已有 mp4 版本直接 `normalizeClip` 规整；SVG/PNG 版本栅格化后走 `makeKenBurnsClip`；三条并发编码，再 `concat` 并对整体烧字幕。较老演示版本的静帧栅格化结果会缓存到 `thumbs/<version>.png`，二次导出显著更快（实测 15 条分镜首导 ~26s，二次更快）。
+ZIP 使用 store-only 实现（`server/zip.ts`），避免引入 archiver 依赖（mp4 本身已压缩）。
 
 ## 10. 安全与边界
 

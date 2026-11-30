@@ -137,6 +137,23 @@ function upstreamImage(projectId: string, nodeId: string, port: string): { asset
   return null;
 }
 
+function upstreamVideo(projectId: string, nodeId: string): { asset_id: string | null; file_path: string | null } | null {
+  const database = db(projectId);
+  const row = get<{ src_id: string; data_json: string }>(
+    database,
+    `SELECT e.src_id, n.data_json FROM edge e JOIN node n ON n.id = e.src_id WHERE e.dst_id = ? AND e.dst_port = 'video' LIMIT 1`,
+    nodeId,
+  );
+  if (!row) return null;
+  const data = safeJson<NodeData>(row.data_json, {});
+  if (data.asset_id) {
+    const asset = get<Asset>(database, 'SELECT * FROM asset WHERE id = ?', data.asset_id);
+    if (asset) return { asset_id: asset.id, file_path: asset.file_path };
+  }
+  const version = get<NodeVersion>(database, 'SELECT * FROM node_version WHERE node_id = ? AND selected = 1', row.src_id);
+  return version ? { asset_id: version.asset_id ?? null, file_path: version.file_path } : null;
+}
+
 function taskTypeForNode(type: NodeType): Task['type'] | null {
   switch (type) {
     case 'image':
@@ -435,6 +452,7 @@ export function registerCanvasRoutes(): void {
     const prompt = nodePromptFromUpstream(projectId, node.id, String(input.prompt ?? data.prompt ?? node.title ?? '')).trim();
     if (!prompt) throw badRequest('提示词为空，先写提示词或连接一个提示词节点', 'prompt');
     const firstFrame = upstreamImage(projectId, node.id, 'first_frame');
+    const upstreamVid = upstreamVideo(projectId, node.id);
     const duration = Number(input.duration_sec ?? data.duration_sec ?? project.default_duration_sec ?? 5);
     const taskParams = {
       node_id: node.id,
@@ -445,7 +463,9 @@ export function registerCanvasRoutes(): void {
       duration_sec: isVideo ? duration : undefined,
       seed: input.seed ?? data.seed ?? null,
       style_id: project.style_preset ?? null,
-      source_asset_id: data.asset_id ?? firstFrame?.asset_id ?? null,
+      source_asset_id: data.asset_id ?? upstreamVid?.asset_id ?? firstFrame?.asset_id ?? null,
+      source_video_path: upstreamVid?.file_path ?? null,
+      extract_at: data.extract_at ?? 'first',
       first_frame: firstFrame,
       upscale: node.type === 'upscale' ? Number(data.upscale ?? 2) : undefined,
       demo: modelOf(modelKey).status !== 'ready',
@@ -616,7 +636,9 @@ export function registerCanvasRoutes(): void {
         duration_sec: isVideo ? Number(data.duration_sec ?? project.default_duration_sec ?? 5) : undefined,
         seed: data.seed ?? null,
         style_id: project.style_preset ?? null,
-        source_asset_id: data.asset_id ?? null,
+        source_asset_id: data.asset_id ?? upstreamVideo(projectId, node.id)?.asset_id ?? null,
+        source_video_path: upstreamVideo(projectId, node.id)?.file_path ?? null,
+        extract_at: data.extract_at ?? 'first',
         demo: modelOf(modelKey).status !== 'ready',
         submitted_at: now(),
       };
