@@ -24,8 +24,8 @@
 
 | 产物 | 适用 | 说明 |
 |---|---|---|
-| `xuguang-studio-v0.1.0-win64.zip` | Windows 10 / 11 x64 | 内置 Node 运行时，解压后双击「启动叙光Studio.bat」即用 |
-| `AIGC-MGRTool-v0.1.0-source.zip` | 任意平台 | 源码包，按下方「30 秒跑起来」使用 |
+| `xuguang-studio-v0.2.0-win64.zip` | Windows 10 / 11 x64 | 内置 Node 运行时，解压后双击「启动叙光Studio.bat」即用 |
+| `AIGC-MGRTool-v0.2.0-source.zip` | 任意平台 | 源码包，按下方「30 秒跑起来」使用 |
 | `SHA256SUMS.txt` | — | 校验下载文件 |
 
 便携版首次启动会在同目录创建 `data/`，并自动生成示例项目；关闭命令行窗口即停止服务。
