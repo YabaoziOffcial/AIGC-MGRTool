@@ -1,0 +1,217 @@
+# 叙光 Studio · 本地 AIGC 短剧制片台
+
+> 把「剧本 → 资产 → 分镜 → 画布 → 成片」装进一个本地应用。项目即文件夹，数据库只存指针，任务队列重启可对账。
+> 基于《见述本地平台 · 设计包 v1.0》实现，是一个**可直接运行**的本地优先版本（AIGC-MGRTool）。
+
+![工作台](docs/screenshots/home.png)
+
+## 这是什么
+
+一个**单人 / 小团队的本地制片台**，不是 SaaS：
+
+- **项目 = 文件夹**：`project.json + drama.db + assets/ + renders/ + exports/`，拷到另一台机器就能打开。
+- **四段式主链路**：剧本 → 资产 → 分镜 → 交付，每段都有明确产物与状态。
+- **资产是一等实体**：分镜通过 `@资产` 引用，改图全链路生效；已生成版本冻结参数快照。
+- **画布是发散区**：节点 + 数据流连线，产物可同步回资产库，供分镜引用。
+- **任务队列持久化**：幂等提交、进度落库、强杀重开自动对账、失败可重试。
+- **零原生依赖**：Node 内置 `node:sqlite`，不需要编译 better-sqlite3 / sharp / ffmpeg 才能跑起来。
+
+> **关于生成内容**：当前版本内置「演示渲染引擎」，用程序化 SVG 产出电影感分镜静帧与动态预览，让整条链路（报价 → 队列 → 版本 → 交付）在**没有 API Key、没有显卡**的情况下也能完整跑通。真实模型与 ffmpeg 合成在下一批（见 [TODO](TODO.md)）。生成产物会明确标注「演示引擎 / 演示预览」。
+
+## 30 秒跑起来
+
+要求：**Node.js ≥ 22.13**（用到内置 `node:sqlite` 与原生 TypeScript 执行）。
+
+```bash
+npm install
+npm run dev
+# 打开 http://127.0.0.1:5199
+```
+
+生产模式：
+
+```bash
+npm run build
+npm start
+# 打开 http://127.0.0.1:4317
+```
+
+首次启动会自动创建一个示例项目「雨夜追光」：2 集剧本、15 条分镜（含多版本、1 条失败）、7 个资产、1 张画布，方便直接体验完整链路。
+
+## 界面
+
+| 分镜工作台（卡片） | 无限画布 |
+|---|---|
+| ![分镜](docs/screenshots/storyboard-board.png) | ![画布](docs/screenshots/canvas.png) |
+
+| 剧本与结构体检 | 资产库 |
+|---|---|
+| ![剧本](docs/screenshots/script.png) | ![资产](docs/screenshots/assets.png) |
+
+| 项目概览 | 交付 |
+|---|---|
+| ![概览](docs/screenshots/overview.png) | ![交付](docs/screenshots/delivery.png) |
+
+## 功能清单
+
+### 工作台 / 项目
+- 继续上次、项目卡片（进度 / 资产 / 更新时间）、搜索、重命名、移入废纸篓
+- 空白项目 / 示例项目两种起步方式；新项目自动建第 1 集与主画布
+- 项目概览：四段式流水线、镜头墙、项目信息、最近任务、资产速览
+
+### 剧本
+- 剧集列表、自动保存（⌘S 立即保存）、字数 / 行数 / 预估分镜与时长
+- **结构体检**：开场钩子 / 反转密度 / 节奏均衡打分 + 可执行建议
+- **一键拆分**：按段落 / 按句子 / 按行 / 按目标时长，支持追加或替换现有分镜
+
+### 分镜（一套内核，两种视图）
+- 表格视图：编号 / 场景 / 台词 / 提示词 / 秒数 / 模式 / 状态 / 版本 / 操作，双击提示词行内编辑
+- 卡片视图：大画面播放器、四类生成模式、`@` 资产引用、首帧尾帧槽位、参数条、版本胶片条
+- 版本：多版本切换、收藏、并排对比、设为当前、加入资产库
+- 批量：一键生视频、批量重试失败、选中生成、按顺序入队、报价（时长 / 预计耗时 / 成本或 GPU 秒）
+- 编排：拖拽排序、上移 / 下移、重新编号 1..N、复制分镜、删除
+- 快捷键：`J/K` 切镜头、`⌘↵` 生成、`D` 复制、`Del` 删除、`⌘↑↓` 调序
+
+### 无限画布
+- 节点：提示词 / 图片 / 视频 / 高清 / 局部重绘 / 视频抽帧 / 备注
+- 平移缩放（光标锚点）、框选 / Shift 加选、多选拖动、对齐网格、聚焦适配
+- 数据流连线：提示词→生成、图片→首帧/尾帧、视频→抽帧；服务端校验类型与成环
+- 上游更新后下游标 `stale`（只提示、不自动重跑）
+- 双击节点打开详情抽屉：提示词、模型 / 比例 / 时长 / 种子、版本胶片条、同步到资产
+- 批量执行（拓扑排序 + 报价 + 强制重跑过期）、小地图、拖入资产 / 文件、`Ctrl+V` 粘贴图片
+- 画布视口、节点位置、选中版本全部落库
+
+### 任务中心
+- 全局常驻胶囊：`N 运行中 · M 排队 · K 失败`
+- 分组列表、进度条、阶段文案、取消 / 重试 / 跳到产物、清空历史
+- 状态机：`queued → running → done / failed / canceled → interrupted`
+- 启动对账：`running` 但进程已死 → `interrupted`，可一键重试
+- 幂等：`client_request_id` 唯一；同目标 + 同参数 5 分钟内自动复用
+
+### 资产库
+- 大图卡片 / 紧凑视图、按类型与标签筛选、搜索
+- 导入：拖文件、粘贴截图、文件选择；按内容 hash 去重
+- 引用保护：删除前列出被哪些分镜引用；软删可恢复
+- 详情：大图预览、名称 / 提示词 / 标签编辑、被引用列表可跳转、在画布中使用
+
+### 交付
+- 一键生成交付包：`成片.html`（动态分镜播放器）· `分镜表.csv` · `字幕.srt` · `台词.txt` · `素材清单.json` · `shots/`
+- 在页面内直接预览成片播放器；历史记录可下载 / 打开 / 删除
+- 文件名自动带项目名与日期；素材清单内含提示词与参数快照
+
+### 全局体验
+- `⌘K` 命令面板：跳项目 / 剧集 / 画布 / 资产，执行操作
+- 侧栏三态（展开 / 收起 / 记住状态）、任务中心、Toast、ErrorBoundary
+- 设置：并发、自动保存、模型管理、快捷键、日志、诊断包、路线图
+- 演示引擎：所有生成都有明确的「演示」标识，不伪装成真实模型
+
+## 技术栈与取舍
+
+| 层 | 选择 | 原因 |
+|---|---|---|
+| 运行时 | Node 24（原生 TypeScript） | 服务端零构建步骤，直接 `node server/index.ts` |
+| 数据库 | 内置 `node:sqlite` | 无原生编译，Windows / macOS 开箱即用 |
+| 前端 | React 19 + TypeScript + Vite | 成熟、快、类型共享 |
+| 状态 | Zustand + 轻量 hooks | 不引入重型查询库，SSE 失效重拉 |
+| 画布 | 自绘 DOM + SVG 连线 | 不依赖 React Flow，控制交互与性能 |
+| 实时 | SSE | 单向事件足够，比 WebSocket 简单 |
+| 二进制 | 全部落盘，库只存相对路径 | 项目可整包迁移 |
+
+## 目录结构
+
+```
+AIGC-MGRTool/
+├─ server/                 # Node API + 数据层 + 任务引擎（.ts 直接运行）
+│  ├─ index.ts             # 启动、路由注册、启动对账
+│  ├─ schema.ts            # 统一 DDL（同步生成 docs/schema.sql）
+│  ├─ db.ts                # node:sqlite 封装、项目统计、配置、延迟删除
+│  ├─ tasks.ts             # 队列引擎、幂等、失败分类、落盘产物
+│  ├─ render.ts            # 演示渲染引擎（程序化 SVG 静帧 / 动态预览）
+│  ├─ export.ts / zip.ts   # 交付包与极简 ZIP
+│  └─ api/                 # projects / storyboard / assets / canvas / system
+├─ shared/                 # 前后端共享类型与常量（模型、画风、快捷键）
+├─ src/                    # React 前端
+│  ├─ components/          # 壳、播放器、任务中心、命令面板、UI 原语
+│  ├─ features/            # home / project / script / storyboard / canvas / assets / delivery / settings
+│  └─ lib/                 # api / router / store / hooks / format
+├─ docs/                   # 架构、API、schema、截图
+├─ scripts/                # dev、smoke、开发期截图 / UI 冒烟
+└─ data/                   # 运行时生成：项目文件夹、日志、设置（已 gitignore）
+```
+
+一个项目文件夹：
+
+```
+data/projects/<project-id>/
+  project.json      # 人类可读元信息（名称、画风、比例、默认模型）
+  drama.db          # SQLite：剧本 / 资产 / 分镜 / 画布 / 任务 / 版本
+  assets/           # 导入素材
+  renders/          # 生成产物（按 shot / node 分目录，多版本）
+  exports/          # 交付包（zip + 解包目录）
+  thumbs/ backups/  # 缩略图缓存、迁移备份
+```
+
+## 核心约定
+
+1. **引用是活的，快照是冻的**：`shot_asset_ref` 只存 `asset_id`；`shot_version.params_json` 冻结提交时的参数与资产版本，改图不会改变已生成结果。
+2. **数据库只存指针**：二进制落盘，路径相对项目根，项目可整体搬迁。
+3. **状态只存结果**：分镜 / 节点只存 `status` 与当前版本指针，进度在 `task` 表。
+4. **序号整段重写**：排序在一次事务内重写 `order_index` 与 `no`，不用小数。
+5. **时间戳 UTC 毫秒**：跨时区、排序、比较都简单。
+
+详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、[docs/schema.sql](docs/schema.sql)。
+
+## 演示引擎说明
+
+| 产物 | 形式 | 说明 |
+|---|---|---|
+| 分镜 / 节点静帧 | `.svg` | 按提示词关键词（雨夜 / 天台 / 海 / 室内…）+ 画风 + 种子程序化生成，电影感构图 |
+| 分镜视频预览 | 动态 `.svg`（SMIL） | 镜头推拉、雨线、光斑脉动，播放器按设定时长走时间轴 |
+| 失败任务 | 内置演示数据 | 覆盖 `MODERATION / PARAM / NETWORK / QUOTA` 四类错误展示 |
+| 成片 | `成片.html` | 动态分镜播放器（逐条切换、字幕、时间轴），不是 mp4 |
+
+接入真实模型后，`server/render.ts` 的角色会变成**未配置模型时的兜底渲染器**，任务参数与版本表结构不需要改。
+
+## 常用脚本
+
+```bash
+npm run dev        # 同时起 API(4317) + Web(5199)
+npm run build      # 构建前端
+npm start          # 生产模式（需先 build）
+npm run smoke      # 只读冒烟：检查数据、文件、画布、任务
+npm run typecheck  # TypeScript 全量检查
+```
+
+开发期辅助（可选）：
+
+```bash
+node scripts/shot.mjs <url> <out.png> [w] [h] [waitMs]   # CDP 截图
+node scripts/ui-flow.mjs <projectId> <chapterId> <out>   # 生成流程 UI 冒烟
+```
+
+## 数据与隐私
+
+- 全部数据在本地 `data/`（可用 `AIGC_DATA_DIR` 指向移动硬盘 / NAS）。
+- 无登录、无遥测、无外部请求；模型接入后也只在你配置的通道出网。
+- 删除项目时先隐藏并打删除标记（规避 Windows 下 SQLite 句柄占用），下次启动把文件夹移入 `data/trash/`，可手动恢复。
+
+## 已知限制
+
+- 演示引擎产物是 SVG，不是真实照片 / 视频；正式交付需接入模型与 ffmpeg。
+- 暂无撤销栈、跨集移动、PDF 分镜表、TTS。
+- 画布无自动布局与分组折叠（节点分组表已预留）。
+- 单人本地使用，不包含多租户 / 权限 / 审批。
+
+完整列表与下一批计划见 [TODO.md](TODO.md)。
+
+## 文档索引
+
+- [TODO.md](TODO.md) · 下一批要做什么、已知问题
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 架构、数据流、任务引擎、扩展点
+- [docs/API.md](docs/API.md) · 全部 REST / SSE 接口
+- [docs/schema.sql](docs/schema.sql) · 统一 DDL
+- [docs/screenshots/](docs/screenshots/) · 界面截图
+
+## License
+
+MIT © 2026 YabaoziOffcial

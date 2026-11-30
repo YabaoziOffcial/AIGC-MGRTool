@@ -1,0 +1,1124 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Boxes,
+  ChevronDown,
+  Download,
+  Layers,
+  Loader2,
+  Maximize,
+  Minus,
+  MonitorUp,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Plus,
+  Save,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wand2,
+  X,
+  Zap,
+} from 'lucide-react';
+import type {
+  Asset,
+  Canvas,
+  CanvasEdge,
+  CanvasNode,
+  NodeGroup,
+  NodeType,
+  ProjectSummary,
+  TaskView,
+} from '../../../shared/types.ts';
+import { ASPECT_RATIOS, CAMERA_MOVES, GEN_MODES, MODELS, NODE_TYPES, SHOT_STATUS_META } from '../../../shared/constants.ts';
+import { api } from '../../lib/api.ts';
+import { useAsync } from '../../lib/hooks.ts';
+import { classNames, fileUrl, formatRelative, randomRequestId } from '../../lib/format.ts';
+import { navigate, projectPath } from '../../lib/router.ts';
+import { useApp } from '../../lib/store.ts';
+import { Badge, Drawer, Empty, Field, Modal, Progress, useConfirm } from '../../components/ui.tsx';
+import { CanvasStage, type Viewport } from './CanvasStage.tsx';
+import { quoteFor } from '../storyboard/utils.ts';
+import './canvas.css';
+
+const GEN_TYPES: NodeType[] = ['image', 'video', 'upscale', 'inpaint', 'extract'];
+
+function readData(raw: string | null | undefined): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+export function CanvasPage({ project, query }: { project: ProjectSummary; query: URLSearchParams }) {
+  const toast = useApp((s) => s.toast);
+  const nodeVersion = useApp((s) => s.versions.node);
+  const assetVersion = useApp((s) => s.versions.asset);
+  const projectVersion = useApp((s) => s.versions.project);
+  const tasks = useApp((s) => s.tasks);
+  const { confirm, node: confirmNode } = useConfirm();
+
+  const canvases = useAsync(() => api.canvases.list(project.id), [project.id, projectVersion, nodeVersion]);
+  const [canvasId, setCanvasId] = useState<string | null>(query.get('canvas'));
+  const [nodes, setNodes] = useState<CanvasNode[]>([]);
+  const [edges, setEdges] = useState<CanvasEdge[]>([]);
+  const [groups, setGroups] = useState<NodeGroup[]>([]);
+  const [viewport, setViewport] = useState<Viewport>({ x: 80, y: 60, zoom: 0.8 });
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [drawerId, setDrawerId] = useState<string | null>(null);
+  const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(true);
+  const [resourcesOpen, setResourcesOpen] = useState(true);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [newCanvasOpen, setNewCanvasOpen] = useState(false);
+  const [savingState, setSavingState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clipboard = useRef<{ type: NodeType; title: string; data: Record<string, unknown>; w: number | null; h: number | null }[]>([]);
+  const canvasList = canvases.data ?? [];
+  const activeCanvas = canvasList.find((c) => c.id === canvasId) ?? null;
+
+  useEffect(() => {
+    if (!canvases.data) return;
+    if (canvasId && canvases.data.some((c) => c.id === canvasId)) return;
+    const preferred = query.get('canvas');
+    const next = canvases.data.find((c) => c.id === preferred) ?? canvases.data[0] ?? null;
+    setCanvasId(next?.id ?? null);
+  }, [canvases.data, canvasId, query]);
+
+  const graph = useAsync(() => (canvasId ? api.canvases.graph(canvasId) : Promise.resolve(null)), [canvasId, nodeVersion, assetVersion]);
+
+  useEffect(() => {
+    if (!graph.data) return;
+    setNodes(graph.data.nodes);
+    setEdges(graph.data.edges);
+    setGroups(graph.data.groups);
+  }, [graph.data]);
+
+  useEffect(() => {
+    if (!graph.data) return;
+    try {
+      const parsed = JSON.parse(graph.data.canvas.viewport_json ?? 'null') as Viewport | null;
+      if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.zoom)) setViewport(parsed);
+    } catch {
+      /* default */
+    }
+    // 只在切换画布时恢复视口，节点刷新不打断当前视角
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph.data?.canvas.id]);
+
+  const assets = useAsync(() => api.assets.list(project.id), [project.id, assetVersion]);
+
+  const liveTasks = useMemo(() => {
+    const map = new Map<string, TaskView>();
+    for (const task of tasks) if (task.target_type === 'node') map.set(task.target_id, task);
+    return map;
+  }, [tasks]);
+
+  const mergedNodes = useMemo(
+    () =>
+      nodes.map((node) => {
+        const live = liveTasks.get(node.id);
+        const liveActive = live && (live.status === 'running' || live.status === 'queued') ? live : null;
+        return { ...node, active_task: liveActive ?? node.active_task };
+      }),
+    [nodes, liveTasks],
+  );
+
+  const drawerNode = mergedNodes.find((n) => n.id === drawerId) ?? null;
+  const selectedNodes = mergedNodes.filter((n) => selected.has(n.id));
+
+  const markSaved = () => {
+    setSavingState('saved');
+    setTimeout(() => setSavingState('idle'), 1400);
+  };
+
+  const persistViewport = (next: Viewport) => {
+    setViewport(next);
+    if (!canvasId) return;
+    if (viewTimer.current) clearTimeout(viewTimer.current);
+    viewTimer.current = setTimeout(() => {
+      void api.canvases.update(canvasId, { viewport_json: JSON.stringify(next) }).catch(() => undefined);
+    }, 500);
+  };
+
+  const refresh = () => {
+    if (canvasId) graph.reload();
+  };
+
+  /* ── 拖拽落点 ── */
+  const moveNodes = async (updates: { id: string; x: number; y: number }[]) => {
+    setNodes((prev) => prev.map((n) => { const u = updates.find((item) => item.id === n.id); return u ? { ...n, x: u.x, y: u.y } : n; }));
+    if (!canvasId) return;
+    setSavingState('saving');
+    try {
+      await api.canvases.moveNodes(canvasId, updates);
+      markSaved();
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const createNode = async (type: NodeType, x: number, y: number, data: Record<string, unknown> = {}) => {
+    if (!canvasId) return null;
+    const meta = NODE_TYPES.find((n) => n.type === type)!;
+    try {
+      const node = await api.canvases.createNode(canvasId, {
+        type,
+        x: Math.round(x),
+        y: Math.round(y),
+        w: meta.w,
+        h: meta.h,
+        title: meta.name,
+        data_json: data,
+      });
+      setNodes((prev) => [...prev, node]);
+      setSelected(new Set([node.id]));
+      setPicker(null);
+      toast(`已新建「${meta.name}」节点`, 'ok');
+      return node;
+    } catch (err) {
+      toast((err as Error).message, 'err');
+      return null;
+    }
+  };
+
+  const centerViewport = () => {
+    const el = document.querySelector('.canvas-stage');
+    const rect = el?.getBoundingClientRect();
+    return {
+      x: ((rect?.width ?? 900) / 2 - viewport.x) / viewport.zoom,
+      y: ((rect?.height ?? 600) / 2 - viewport.y) / viewport.zoom,
+    };
+  };
+
+  const removeNode = async (node: CanvasNode) => {
+    const ok = await confirm({
+      title: `删除节点「${node.title ?? '未命名'}」？`,
+      message: '与它相连的连线会一起删除；节点产物文件保留在项目 renders 目录。',
+      confirmText: '删除节点',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.canvases.deleteNode(node.id);
+      setNodes((prev) => prev.filter((n) => n.id !== node.id));
+      setEdges((prev) => prev.filter((e) => e.src_id !== node.id && e.dst_id !== node.id));
+      setSelected((prev) => {
+        const next = new Set(prev);
+        next.delete(node.id);
+        return next;
+      });
+      if (drawerId === node.id) setDrawerId(null);
+      toast('节点已删除', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const duplicateNode = async (node: CanvasNode) => {
+    try {
+      const copy = await api.canvases.duplicateNode(node.id);
+      setNodes((prev) => [...prev, copy]);
+      setSelected(new Set([copy.id]));
+      toast('已复制节点', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const connectNodes = async (srcId: string, dstId: string) => {
+    if (!canvasId) return;
+    const src = mergedNodes.find((n) => n.id === srcId);
+    const dst = mergedNodes.find((n) => n.id === dstId);
+    if (!src || !dst) return;
+    const port = (() => {
+      if (src.type === 'image' && dst.type === 'video') {
+        const hasFirst = edges.some((e) => e.dst_id === dstId && e.dst_port === 'first_frame');
+        return hasFirst ? 'last_frame' : 'first_frame';
+      }
+      if (src.type === 'image' && (dst.type === 'upscale' || dst.type === 'inpaint')) return 'image';
+      if (src.type === 'video' && dst.type === 'extract') return 'video';
+      return 'prompt';
+    })();
+    try {
+      await api.canvases.connect(canvasId, srcId, dstId, port);
+      refresh();
+      toast(port === 'prompt' ? '已连接为提示词输入' : port === 'first_frame' ? '已设为首帧' : '已连接', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const deleteEdge = async (edgeId: string) => {
+    try {
+      await api.canvases.disconnect(edgeId);
+      setEdges((prev) => prev.filter((e) => e.id !== edgeId));
+      toast('连线已断开', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const generateNode = async (node: CanvasNode) => {
+    const data = readData(node.data_json);
+    try {
+      await api.canvases.generate(node.id, {
+        client_request_id: randomRequestId(),
+        prompt: typeof data.prompt === 'string' ? data.prompt : undefined,
+      });
+      toast('已提交生成，进度可在节点上查看', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const syncAsset = async (node: CanvasNode) => {
+    try {
+      const result = await api.canvases.syncAsset(node.id);
+      toast(result.duplicate ? '该产物已在资产库' : '已同步到资产库', 'ok');
+      useApp.getState().bump('asset');
+      refresh();
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const updateNode = useCallback(
+    async (nodeId: string, patch: Record<string, unknown>) => {
+      try {
+        const updated = await api.canvases.updateNode(nodeId, patch);
+        setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
+        markSaved();
+        return updated;
+      } catch (err) {
+        toast((err as Error).message, 'err');
+        return null;
+      }
+    },
+    [toast],
+  );
+
+  const updateNodeData = async (node: CanvasNode, patch: Record<string, unknown>) => {
+    const next = { ...readData(node.data_json), ...patch };
+    return updateNode(node.id, { data_json: next });
+  };
+
+  const selectVersion = async (node: CanvasNode, versionId: string) => {
+    try {
+      const updated = await api.canvases.selectVersion(node.id, versionId);
+      setNodes((prev) => prev.map((n) => (n.id === node.id ? updated : n)));
+      toast('已切换当前版本', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const fitView = () => {
+    if (!mergedNodes.length) {
+      persistViewport({ x: 80, y: 60, zoom: 0.8 });
+      return;
+    }
+    const stage = document.querySelector('.canvas-stage')?.getBoundingClientRect();
+    const width = stage?.width ?? 1000;
+    const height = stage?.height ?? 700;
+    const minX = Math.min(...mergedNodes.map((n) => n.x));
+    const minY = Math.min(...mergedNodes.map((n) => n.y));
+    const maxX = Math.max(...mergedNodes.map((n) => n.x + (n.w ?? 260)));
+    const maxY = Math.max(...mergedNodes.map((n) => n.y + (n.h ?? 240)));
+    const pad = 60;
+    const zoom = Math.min(1.2, Math.max(0.2, Math.min((width - pad * 2) / (maxX - minX), (height - pad * 2) / (maxY - minY))));
+    persistViewport({ zoom, x: (width - (maxX - minX) * zoom) / 2 - minX * zoom, y: (height - (maxY - minY) * zoom) / 2 - minY * zoom });
+  };
+
+  const zoomBy = (factor: number) => {
+    const stage = document.querySelector('.canvas-stage')?.getBoundingClientRect();
+    const cx = stage?.width ?? 900;
+    const cy = stage?.height ?? 600;
+    const wx = (cx / 2 - viewport.x) / viewport.zoom;
+    const wy = (cy / 2 - viewport.y) / viewport.zoom;
+    const zoom = Math.min(2.4, Math.max(0.18, viewport.zoom * factor));
+    persistViewport({ zoom, x: cx / 2 - wx * zoom, y: cy / 2 - wy * zoom });
+  };
+
+  const createCanvas = async (name: string) => {
+    try {
+      const canvas = await api.canvases.create(project.id, name);
+      await canvases.reload();
+      setCanvasId(canvas.id);
+      setNewCanvasOpen(false);
+      toast('画布已创建', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const renameCanvas = async (name: string) => {
+    if (!activeCanvas) return;
+    try {
+      await api.canvases.update(activeCanvas.id, { name });
+      await canvases.reload();
+      setRenameOpen(false);
+      toast('画布已重命名', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const deleteCanvas = async () => {
+    if (!activeCanvas) return;
+    const ok = await confirm({
+      title: `删除画布「${activeCanvas.name}」？`,
+      message: '画布上的节点与连线会一起删除，节点产物文件仍保留在项目目录中。',
+      confirmText: '删除画布',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.canvases.remove(activeCanvas.id);
+      setCanvasId(null);
+      await canvases.reload();
+      toast('画布已删除', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const importFiles = async (files: File[], x: number, y: number) => {
+    for (const file of files) {
+      try {
+        const asset = await api.assets.upload(project.id, file, { kind: file.type.startsWith('video') ? 'video' : 'image' });
+        await createNode(asset.kind === 'video' ? 'video' : 'image', x, y, { asset_id: asset.id, mode: 'upload', prompt: asset.prompt ?? '' });
+        useApp.getState().bump('asset');
+        toast(`已导入 ${file.name}`, 'ok');
+      } catch (err) {
+        toast((err as Error).message, 'err');
+      }
+      y += 40;
+    }
+  };
+
+  const dropAsset = async (assetId: string, x: number, y: number) => {
+    const asset = assets.data?.find((a) => a.id === assetId);
+    if (!asset) return;
+    await createNode(asset.kind === 'video' ? 'video' : 'image', x, y, {
+      asset_id: asset.id,
+      mode: 'upload',
+      prompt: asset.prompt ?? '',
+      ratio: '16:9',
+    });
+  };
+
+  /* 画布键盘操作 */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setSelected(new Set(mergedNodes.map((n) => n.id)));
+      } else if (e.key === 'Escape') {
+        setSelected(new Set());
+        setPicker(null);
+        setDrawerId(null);
+      } else if (mod && e.key === '0') {
+        e.preventDefault();
+        fitView();
+      } else if (mod && e.key === '1') {
+        e.preventDefault();
+        persistViewport({ ...viewport, zoom: 1 });
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedNodes.length) {
+          e.preventDefault();
+          void (async () => {
+            for (const node of selectedNodes) {
+              try {
+                await api.canvases.deleteNode(node.id);
+              } catch {
+                /* continue */
+              }
+            }
+            setNodes((prev) => prev.filter((n) => !selected.has(n.id)));
+            setEdges((prev) => prev.filter((ed) => !selected.has(ed.src_id) && !selected.has(ed.dst_id)));
+            setSelected(new Set());
+            toast('已删除选中节点', 'ok');
+          })();
+        }
+      } else if (mod && e.key.toLowerCase() === 'c') {
+        clipboard.current = selectedNodes.map((n) => ({ type: n.type, title: n.title ?? '', data: readData(n.data_json), w: n.w, h: n.h }));
+      } else if (mod && e.key.toLowerCase() === 'v' && clipboard.current.length) {
+        e.preventDefault();
+        const center = centerViewport();
+        void (async () => {
+          for (const item of clipboard.current) {
+            await createNode(item.type, center.x + Math.random() * 30, center.y + Math.random() * 30, item.data);
+          }
+        })();
+      } else if (mod && e.key.toLowerCase() === 'd' && selectedNodes.length === 1) {
+        e.preventDefault();
+        void duplicateNode(selectedNodes[0]);
+      } else if (e.key.startsWith('Arrow') && selectedNodes.length) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        setNodes((prev) => prev.map((n) => (selected.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n)));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mergedNodes, selected, selectedNodes, viewport]);
+
+  /* 粘贴图片 */
+  useEffect(() => {
+    const onPaste = async (e: ClipboardEvent) => {
+      const items = [...(e.clipboardData?.items ?? [])];
+      const image = items.find((item) => item.type.startsWith('image/'));
+      if (!image || !canvasId) return;
+      const file = image.getAsFile();
+      if (!file) return;
+      e.preventDefault();
+      const center = centerViewport();
+      await importFiles([file], center.x, center.y);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, [canvasId, viewport, project.id]);
+
+
+  const generativeNodes = mergedNodes.filter((n) => GEN_TYPES.includes(n.type));
+
+  if (!canvases.loading && !canvasList.length) {
+    return (
+      <div className="page">
+        <Empty
+          icon={Boxes}
+          title="还没有画布"
+          description="画布用来试拍、发散创意，满意的产物可以一键同步到资产库给分镜用。"
+          action={<button className="btn primary" onClick={() => setNewCanvasOpen(true)}><Plus size={14} /> 新建画布</button>}
+        />
+        <NewCanvasModal open={newCanvasOpen} onClose={() => setNewCanvasOpen(false)} onSubmit={createCanvas} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="page wide canvas-page">
+      <div className="cv-top">
+        <div className="cv-select">
+          <Boxes size={14} style={{ color: 'var(--accent)' }} />
+          <select
+            value={canvasId ?? ''}
+            onChange={(e) => setCanvasId(e.target.value)}
+            className="cv-select-input"
+          >
+            {canvasList.map((canvas) => (
+              <option key={canvas.id} value={canvas.id}>{canvas.name}</option>
+            ))}
+          </select>
+          <ChevronDown size={13} className="cv-select-caret" />
+          <button className="icon-btn" title="重命名画布" onClick={() => setRenameOpen(true)}><Wand2 size={13} /></button>
+          <button className="icon-btn" title="新建画布" onClick={() => setNewCanvasOpen(true)}><Plus size={14} /></button>
+          <button className="icon-btn danger" title="删除画布" onClick={deleteCanvas}><Trash2 size={13} /></button>
+        </div>
+        <div className="spacer" />
+        <span className="cv-save dim">
+          {savingState === 'saving' ? <><Loader2 size={12} className="spin" /> 保存中…</> : savingState === 'saved' ? <><Save size={12} /> 已保存</> : <><Save size={12} /> 自动保存</>}
+        </span>
+        <button className={classNames('icon-btn', paletteOpen && 'active')} title="节点面板" onClick={() => setPaletteOpen((v) => !v)}>
+          {paletteOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+        </button>
+        <button
+          className="btn sm"
+          onClick={() => setBatchOpen(true)}
+          disabled={!generativeNodes.length}
+          title="批量执行选中 / 全部可生成节点"
+        >
+          <Zap size={13} /> 批量执行
+        </button>
+        <button className={classNames('icon-btn', resourcesOpen && 'active')} title="资源面板" onClick={() => setResourcesOpen((v) => !v)}>
+          {resourcesOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+        </button>
+      </div>
+
+      <div className="cv-body">
+        {paletteOpen ? (
+          <aside className="cv-palette">
+            <div className="cv-panel-head">
+              <span>节点</span>
+              <span className="dim">双击空白也可新建</span>
+            </div>
+            <div className="cv-palette-list">
+              {NODE_TYPES.map((meta) => (
+                <button
+                  key={meta.type}
+                  className="cv-palette-item"
+                  onClick={() => {
+                    const center = centerViewport();
+                    void createNode(meta.type, center.x, center.y);
+                  }}
+                  title={meta.description}
+                >
+                  <span className="cv-palette-icon" style={{ color: meta.accent, background: `${meta.accent}18` }}>
+                    <span style={{ fontSize: 10, fontWeight: 700 }}>{meta.name.slice(0, 1)}</span>
+                  </span>
+                  <span className="cv-palette-text">
+                    <b>{meta.name}</b>
+                    <span>{meta.description}</span>
+                  </span>
+                  {meta.shortcut ? <span className="kbd">{meta.shortcut}</span> : null}
+                </button>
+              ))}
+            </div>
+            <div className="cv-palette-tip">
+              空格 + 拖拽平移 · 滚轮缩放<br />Ctrl+V 粘贴图片 · Del 删除节点<br />双击节点打开详情
+            </div>
+          </aside>
+        ) : null}
+
+        <div className="cv-stage-wrap">
+          <CanvasStage
+            projectId={project.id}
+            nodes={mergedNodes}
+            edges={edges}
+            groups={groups}
+            viewport={viewport}
+            selected={selected}
+            onViewport={persistViewport}
+            onSelect={setSelected}
+            onOpenNode={(node) => setDrawerId(node.id)}
+            onMoveNodes={moveNodes}
+            onCreateAt={(x, y) => setPicker({ x, y })}
+            onConnect={connectNodes}
+            onDeleteEdge={deleteEdge}
+            onDropAsset={dropAsset}
+            onDropFiles={importFiles}
+            actions={{
+              rerun: (node) => void generateNode(node),
+              duplicate: (node) => void duplicateNode(node),
+              remove: (node) => void removeNode(node),
+              syncAsset: (node) => void syncAsset(node),
+              selectVersion: (node) => setDrawerId(node.id),
+              open: (node) => setDrawerId(node.id),
+            }}
+          />
+          <div className="cv-hud">
+            <button className="cv-hud-btn" onClick={() => zoomBy(1 / 1.15)}><Minus size={13} /></button>
+            <span className="cv-zoom mono">{Math.round(viewport.zoom * 100)}%</span>
+            <button className="cv-hud-btn" onClick={() => zoomBy(1.15)}><Plus size={13} /></button>
+            <span className="cv-hud-sep" />
+            <button className="cv-hud-btn wide" onClick={fitView}><Maximize size={12} /> 适应视图</button>
+          </div>
+          <div className="cv-selection-bar">
+            {selected.size ? <span className="badge run">{selected.size} 个节点</span> : <span className="dim">拖拽框选 · Shift 加选</span>}
+            {selected.size ? (
+              <>
+                <button className="btn sm ghost" onClick={() => setBatchOpen(true)}><Zap size={12} /> 执行选中</button>
+                <button className="btn sm ghost" onClick={() => setSelected(new Set())}>取消</button>
+              </>
+            ) : null}
+          </div>
+          <Minimap nodes={mergedNodes} viewport={viewport} stage=".canvas-stage" onJump={(next) => persistViewport(next)} />
+        </div>
+
+        {resourcesOpen ? (
+          <aside className="cv-resources">
+            <div className="cv-panel-head">
+              <span>资源</span>
+              <span className="dim">拖到画布即引用</span>
+            </div>
+            <div className="cv-res-tabs">
+              <span className="badge run">{assets.data?.length ?? 0} 个资产</span>
+              <button className="btn sm ghost" onClick={() => navigate(projectPath(project.id, 'assets'))}>管理</button>
+            </div>
+            <div className="cv-res-grid">
+              {(assets.data ?? []).map((asset) => (
+                <button
+                  key={asset.id}
+                  className="cv-res-item"
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData('application/x-xg-asset', asset.id)}
+                  onDoubleClick={() => {
+                    const center = centerViewport();
+                    void dropAsset(asset.id, center.x, center.y);
+                  }}
+                  title={`${asset.name} · 双击加入画布`}
+                >
+                  <img src={fileUrl(project.id, asset.thumb_path ?? asset.file_path)} alt="" loading="lazy" />
+                  <span className="ellipsis">{asset.name}</span>
+                </button>
+              ))}
+              {!assets.data?.length ? <div className="dim" style={{ padding: 14, fontSize: 11.5 }}>还没有资产</div> : null}
+            </div>
+            <div className="cv-import">
+              <label className="btn sm ghost block">
+                <Upload size={13} /> 导入图片 / 视频
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,video/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const files = [...(e.target.files ?? [])];
+                    const center = centerViewport();
+                    void importFiles(files, center.x, center.y);
+                    e.currentTarget.value = '';
+                  }}
+                />
+              </label>
+            </div>
+          </aside>
+        ) : null}
+      </div>
+
+      <NodeDrawer
+        projectId={project.id}
+        node={drawerNode}
+        onClose={() => setDrawerId(null)}
+        onUpdateData={(patch) => drawerNode && updateNodeData(drawerNode, patch)}
+        onUpdate={(patch) => drawerNode && updateNode(drawerNode.id, patch)}
+        onGenerate={() => drawerNode && generateNode(drawerNode)}
+        onSync={() => drawerNode && syncAsset(drawerNode)}
+        onSelectVersion={(versionId) => drawerNode && selectVersion(drawerNode, versionId)}
+        onOpenAssets={() => navigate(projectPath(project.id, 'assets'))}
+      />
+
+      <NodePicker
+        open={Boolean(picker)}
+        onClose={() => setPicker(null)}
+        onPick={(type) => picker && createNode(type, picker.x, picker.y)}
+      />
+
+      <BatchDialog
+        open={batchOpen}
+        onClose={() => setBatchOpen(false)}
+        canvasId={canvasId}
+        nodes={selected.size ? selectedNodes.filter((n) => GEN_TYPES.includes(n.type)) : generativeNodes}
+        onDone={(count) => {
+          setBatchOpen(false);
+          toast(`已入队 ${count} 个任务`, 'ok');
+          refresh();
+        }}
+      />
+
+      <RenameCanvasModal open={renameOpen} initial={activeCanvas?.name ?? ''} onClose={() => setRenameOpen(false)} onSubmit={renameCanvas} />
+      <NewCanvasModal open={newCanvasOpen} onClose={() => setNewCanvasOpen(false)} onSubmit={createCanvas} />
+      {confirmNode}
+    </div>
+  );
+}
+
+/* ───────────────────────── 节点详情抽屉 ───────────────────────── */
+
+function NodeDrawer({
+  projectId,
+  node,
+  onClose,
+  onUpdateData,
+  onUpdate,
+  onGenerate,
+  onSync,
+  onSelectVersion,
+  onOpenAssets,
+}: {
+  projectId: string;
+  node: CanvasNode | null;
+  onClose: () => void;
+  onUpdateData: (patch: Record<string, unknown>) => void;
+  onUpdate: (patch: Record<string, unknown>) => void;
+  onGenerate: () => void;
+  onSync: () => void;
+  onSelectVersion: (versionId: string) => void;
+  onOpenAssets: () => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [ratio, setRatio] = useState('16:9');
+  const [model, setModel] = useState('demo-img');
+  const [duration, setDuration] = useState(5);
+  const [seed, setSeed] = useState('');
+  const data = readData(node?.data_json);
+  const versions = node?.versions ?? [];
+  const selected = versions.find((v) => v.selected === 1) ?? versions[0] ?? null;
+  const isVideo = node?.type === 'video';
+
+  useEffect(() => {
+    if (!node) return;
+    setTitle(node.title ?? '');
+    setPrompt(String(readData(node.data_json).prompt ?? ''));
+    setRatio(String(readData(node.data_json).ratio ?? '16:9'));
+    setModel(String(readData(node.data_json).model_key ?? (node.type === 'video' ? 'demo-vid' : 'demo-img')));
+    setDuration(Number(readData(node.data_json).duration_sec ?? 5));
+    setSeed(String(readData(node.data_json).seed ?? ''));
+  }, [node?.id]);
+
+  if (!node) return null;
+  const meta = NODE_TYPES.find((n) => n.type === node.type)!;
+  const readOnly = node.type === 'text' || node.type === 'note';
+
+  return (
+    <Drawer
+      open
+      onClose={onClose}
+      width={430}
+      title={
+        <span className="row">
+          <span className="badge run">{meta.name}</span>
+          <span className="dim" style={{ fontSize: 11 }}>{node.status === 'done' ? '已完成' : node.status === 'stale' ? '上游已更新' : node.status}</span>
+        </span>
+      }
+      footer={
+        <div className="row" style={{ width: '100%', gap: 8 }}>
+          <button className="btn ghost sm" onClick={onOpenAssets}><Layers size={13} /> 资产库</button>
+          <div className="spacer" />
+          <button className="btn sm" onClick={onSync} disabled={!selected}><MonitorUp size={13} /> 同步到资产</button>
+          <button className="btn primary sm" onClick={onGenerate} disabled={readOnly || node.active_task?.status === 'running'}>
+            <Zap size={13} /> {readOnly ? '不参与生成' : '重跑生成'}
+          </button>
+        </div>
+      }
+    >
+      <div className="nd-body">
+        <Field label="节点标题">
+          <input
+            className="input"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onBlur={() => title !== (node.title ?? '') && onUpdate({ title })}
+          />
+        </Field>
+
+        {readOnly ? (
+          <Field label={node.type === 'text' ? '提示词文本（会驱动下游节点）' : '备注'}>
+            <textarea
+              className="textarea"
+              rows={6}
+              value={prompt}
+              placeholder={node.type === 'text' ? '写下提示词，连线到图片 / 视频节点后会自动拼接' : '写点备注…'}
+              onChange={(e) => setPrompt(e.target.value)}
+              onBlur={() => prompt !== String(data.prompt ?? '') && onUpdateData({ prompt, text: prompt })}
+            />
+          </Field>
+        ) : (
+          <>
+            <Field label="提示词">
+              <textarea
+                className="textarea"
+                rows={4}
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onBlur={() => prompt !== String(data.prompt ?? '') && onUpdateData({ prompt })}
+              />
+            </Field>
+            <div className="form-grid">
+              <Field label="模型">
+                <select
+                  className="select"
+                  value={model}
+                  onChange={(e) => {
+                    setModel(e.target.value);
+                    onUpdateData({ model_key: e.target.value });
+                  }}
+                >
+                  {['local', 'cloud'].map((channel) => (
+                    <optgroup key={channel} label={channel === 'local' ? '本地通道' : '云端通道'}>
+                      {MODELS.filter((m) => m.kind === (isVideo ? 'video' : 'image') && m.channel === channel).map((m) => (
+                        <option key={m.key} value={m.key}>{m.name}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </Field>
+              <Field label="比例">
+                <select className="select" value={ratio} onChange={(e) => { setRatio(e.target.value); onUpdateData({ ratio: e.target.value }); }}>
+                  {ASPECT_RATIOS.map((r) => <option key={r.key} value={r.key}>{r.key}</option>)}
+                </select>
+              </Field>
+              {isVideo ? (
+                <Field label={`时长 ${duration}s`}>
+                  <input
+                    type="range"
+                    min={3}
+                    max={30}
+                    value={duration}
+                    onChange={(e) => setDuration(Number(e.target.value))}
+                    onMouseUp={() => onUpdateData({ duration_sec: duration })}
+                  />
+                </Field>
+              ) : null}
+              <Field label="种子">
+                <input
+                  className="input"
+                  placeholder="随机"
+                  value={seed}
+                  onChange={(e) => setSeed(e.target.value.replace(/[^\d]/g, ''))}
+                  onBlur={() => onUpdateData({ seed: seed ? Number(seed) : null })}
+                />
+              </Field>
+            </div>
+          </>
+        )}
+
+        <div className="nd-versions">
+          <div className="nd-section-title">
+            <Sparkles size={12} /> 产物版本 <span className="dim">{versions.length}</span>
+          </div>
+          {versions.length ? (
+            <div className="nd-version-grid">
+              {versions.map((version, index) => (
+                <button
+                  key={version.id}
+                  className={classNames('nd-version', version.selected === 1 && 'active')}
+                  onClick={() => onSelectVersion(version.id)}
+                  title={formatRelative(version.created_at)}
+                >
+                  <img src={fileUrl(projectId, version.thumb_path ?? version.file_path)} alt="" />
+                  <span className="mono">v{versions.length - index}</span>
+                  {version.asset_id ? <i className="nd-synced">已入库</i> : null}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="dim" style={{ fontSize: 11.5 }}>还没有产物 · 点「重跑生成」试试</div>
+          )}
+          {selected ? (
+            <div className="nd-params mono dim">
+              <span>seed {String(readData(selected.params_json ?? '').seed ?? '—')}</span>
+              <span>{selected.kind}</span>
+              <span>{formatRelative(selected.created_at)}</span>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="nd-edges dim">
+          <span>入边 {node.id ? '' : ''}</span>
+          <span>双击节点外的连线可断开；拖节点右侧圆点到目标节点建立数据流。</span>
+        </div>
+      </div>
+    </Drawer>
+  );
+}
+
+/* ───────────────────────── 节点选择器 ───────────────────────── */
+
+function NodePicker({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (type: NodeType) => void }) {
+  return (
+    <Modal open={open} onClose={onClose} title="新建节点" description="选择节点类型，落在双击的位置" width={560}>
+      <div className="node-picker">
+        {NODE_TYPES.map((meta) => (
+          <button key={meta.type} className="node-picker-item" onClick={() => onPick(meta.type)}>
+            <span className="node-picker-icon" style={{ color: meta.accent, background: `${meta.accent}18` }}>
+              {meta.name.slice(0, 1)}
+            </span>
+            <span>
+              <b>{meta.name}</b>
+              <span>{meta.description}</span>
+            </span>
+            {meta.shortcut ? <span className="kbd">{meta.shortcut}</span> : null}
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+
+/* ───────────────────────── 批量执行 ───────────────────────── */
+
+function BatchDialog({
+  open,
+  onClose,
+  canvasId,
+  nodes,
+  onDone,
+}: {
+  open: boolean;
+  onClose: () => void;
+  canvasId: string | null;
+  nodes: CanvasNode[];
+  onDone: (count: number) => void;
+}) {
+  const toast = useApp((s) => s.toast);
+  const [forceStale, setForceStale] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const quote = useMemo(
+    () =>
+      quoteFor(
+        nodes.map((node) => {
+          const data = readData(node.data_json);
+          return {
+            duration_sec: Number(data.duration_sec ?? 5),
+            model_key: String(data.model_key ?? (node.type === 'video' ? 'demo-vid' : 'demo-img')),
+          };
+        }),
+      ),
+    [nodes],
+  );
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      width={560}
+      title={`批量执行 ${nodes.length} 个节点`}
+      description="按连线拓扑顺序入队；上游失败会跳过下游，标黄节点默认也会执行。"
+      footer={
+        <>
+          <div className="dim" style={{ fontSize: 11.5 }}>
+            {quote.count} 个任务 · 预计 {Math.round(quote.eta)}s {quote.cost ? `· 约 ¥${quote.cost.toFixed(2)}` : `· 本地约 ${quote.gpu}s GPU`}
+          </div>
+          <div className="spacer" />
+          <button className="btn ghost" onClick={onClose}>取消</button>
+          <button
+            className="btn primary"
+            disabled={busy || !nodes.length || !canvasId}
+            onClick={async () => {
+              if (!canvasId) return;
+              setBusy(true);
+              try {
+                const result = await api.canvases.batch(canvasId, nodes.map((n) => n.id), randomRequestId(), forceStale);
+                onDone(result.tasks.length);
+              } catch (err) {
+                toast((err as Error).message, 'err');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? <span className="spinner" /> : <Zap size={14} />} 入队执行
+          </button>
+        </>
+      }
+    >
+      <div className="batch-list">
+        {nodes.map((node) => (
+          <div className="batch-row" key={node.id}>
+            <span className="dim">{NODE_TYPES.find((n) => n.type === node.type)?.name}</span>
+            <span className="ellipsis" style={{ flex: 1 }}>{node.title ?? '未命名节点'}</span>
+            {node.status === 'stale' ? <Badge tone="warn">待重跑</Badge> : null}
+            <Badge tone={node.status === 'failed' ? 'err' : node.status === 'done' ? 'ok' : 'idle'}>
+              {node.status === 'done' ? '已完成' : node.status === 'failed' ? '失败' : node.status === 'stale' ? '过期' : '未执行'}
+            </Badge>
+          </div>
+        ))}
+        {!nodes.length ? <div className="dim" style={{ padding: 16 }}>选中的节点里没有可生成类型（文本 / 备注不参与生成）。</div> : null}
+      </div>
+      <div className="batch-options">
+        <label className="row" style={{ justifyContent: 'space-between' }}>
+          <span>强制重跑「上游已更新」的节点</span>
+          <input type="checkbox" checked={forceStale} onChange={(e) => setForceStale(e.target.checked)} />
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
+/* ───────────────────────── 小地图 ───────────────────────── */
+
+function Minimap({ nodes, viewport, stage, onJump }: { nodes: CanvasNode[]; viewport: Viewport; stage: string; onJump: (v: Viewport) => void }) {
+  const width = 176;
+  const height = 112;
+  if (!nodes.length) return null;
+  const minX = Math.min(...nodes.map((n) => n.x));
+  const minY = Math.min(...nodes.map((n) => n.y));
+  const maxX = Math.max(...nodes.map((n) => n.x + (n.w ?? 260)));
+  const maxY = Math.max(...nodes.map((n) => n.y + (n.h ?? 240)));
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  const scale = Math.min(width / spanX, height / spanY) * 0.9;
+  const stageRect = document.querySelector(stage)?.getBoundingClientRect();
+  const view = {
+    x: -viewport.x / viewport.zoom,
+    y: -viewport.y / viewport.zoom,
+    w: (stageRect?.width ?? 900) / viewport.zoom,
+    h: (stageRect?.height ?? 600) / viewport.zoom,
+  };
+  return (
+    <div className="cv-minimap" title="点击跳转视口">
+      <svg width={width} height={height} onClick={(e) => {
+        const rect = (e.currentTarget as unknown as SVGSVGElement).getBoundingClientRect();
+        const wx = minX + ((e.clientX - rect.left) / scale);
+        const wy = minY + ((e.clientY - rect.top) / scale);
+        onJump({ zoom: viewport.zoom, x: -(wx * viewport.zoom) + (stageRect?.width ?? 900) / 2, y: -(wy * viewport.zoom) + (stageRect?.height ?? 600) / 2 });
+      }}>
+        {nodes.map((node) => (
+          <rect
+            key={node.id}
+            x={(node.x - minX) * scale + 4}
+            y={(node.y - minY) * scale + 4}
+            width={Math.max(4, (node.w ?? 240) * scale)}
+            height={Math.max(3, (node.h ?? 200) * scale)}
+            rx={2}
+            fill={node.status === 'stale' ? '#f5b64255' : node.status === 'failed' ? '#ff5c7a55' : node.status === 'done' ? '#3ddc9755' : '#7c5cff55'}
+            stroke={node.status === 'done' ? '#3ddc97' : '#7c5cff'}
+            strokeOpacity={0.5}
+          />
+        ))}
+        <rect
+          x={(view.x - minX) * scale + 4}
+          y={(view.y - minY) * scale + 4}
+          width={Math.max(8, view.w * scale)}
+          height={Math.max(6, view.h * scale)}
+          fill="rgba(124,92,255,.08)"
+          stroke="#7c5cff"
+          strokeWidth={1}
+        />
+      </svg>
+    </div>
+  );
+}
+
+/* ───────────────────────── 画布重命名 / 新建 ───────────────────────── */
+
+function RenameCanvasModal({ open, initial, onClose, onSubmit }: { open: boolean; initial: string; onClose: () => void; onSubmit: (name: string) => void }) {
+  const [name, setName] = useState(initial);
+  useEffect(() => setName(initial), [initial, open]);
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="重命名画布"
+      width={400}
+      footer={
+        <>
+          <button className="btn ghost" onClick={onClose}>取消</button>
+          <button className="btn primary" disabled={!name.trim()} onClick={() => onSubmit(name.trim())}>保存</button>
+        </>
+      }
+    >
+      <Field label="画布名">
+        <input className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name.trim() && onSubmit(name.trim())} />
+      </Field>
+    </Modal>
+  );
+}
+
+function NewCanvasModal({ open, onClose, onSubmit }: { open: boolean; onClose: () => void; onSubmit: (name: string) => void }) {
+  const [name, setName] = useState('');
+  useEffect(() => {
+    if (open) setName('新画布');
+  }, [open]);
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="新建画布"
+      description="画布属于当前项目，可随时清空或删除"
+      width={420}
+      footer={
+        <>
+          <button className="btn ghost" onClick={onClose}>取消</button>
+          <button className="btn primary" disabled={!name.trim()} onClick={() => onSubmit(name.trim())}>创建</button>
+        </>
+      }
+    >
+      <Field label="画布名">
+        <input className="input" value={name} autoFocus onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && name.trim() && onSubmit(name.trim())} />
+      </Field>
+    </Modal>
+  );
+}

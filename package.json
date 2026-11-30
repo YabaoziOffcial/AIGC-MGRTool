@@ -1,0 +1,48 @@
+{
+  "name": "aigc-mgr-tool",
+  "private": true,
+  "version": "0.1.0",
+  "displayName": "叙光 Studio · 本地 AIGC 短剧制片台",
+  "description": "叙光 Studio · 本地 AIGC 短剧制片台：剧本、资产、分镜、无限画布、任务队列与交付，一条本地链路。",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "node --watch server/index.ts",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^1.84.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/YabaoziOffcial/AIGC-MGRTool.git"
+  },
+  "homepage": "https://github.com/YabaoziOffcial/AIGC-MGRTool",
+  "keywords": [
+    "aigc",
+    "storyboard",
+    "short-drama",
+    "local-first",
+    "sqlite",
+    "react"
+  ]
+}
