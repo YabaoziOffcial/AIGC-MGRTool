@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Brush,
+  ChevronDown,
+  ChevronRight,
   Clapperboard,
   Copy,
   Download,
@@ -12,6 +14,7 @@ import {
   StickyNote,
   Trash2,
   Type,
+  Ungroup,
   Video,
   Wand2,
   RotateCw,
@@ -84,6 +87,9 @@ export function CanvasStage({
   onDeleteEdge,
   onDropAsset,
   onDropFiles,
+  onToggleGroup,
+  onRenameGroup,
+  onUngroup,
   actions,
 }: {
   projectId: string;
@@ -101,6 +107,9 @@ export function CanvasStage({
   onDeleteEdge: (edgeId: string) => void;
   onDropAsset: (assetId: string, x: number, y: number) => void;
   onDropFiles: (files: File[], x: number, y: number) => void;
+  onToggleGroup: (group: NodeGroup) => void;
+  onRenameGroup: (group: NodeGroup, name: string) => void;
+  onUngroup: (group: NodeGroup) => void;
   actions: NodeAction;
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
@@ -110,6 +119,8 @@ export function CanvasStage({
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number; additive: boolean } | null>(null);
   const [linking, setLinking] = useState<{ srcId: string; x: number; y: number } | null>(null);
   const [spaceDown, setSpaceDown] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<string | null>(null);
+  const [groupName, setGroupName] = useState('');
 
   const toWorld = (clientX: number, clientY: number) => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -253,6 +264,34 @@ export function CanvasStage({
 
   const dragOffset = (id: string) => (drag && drag.ids.includes(id) ? { x: drag.dx, y: drag.dy } : { x: 0, y: 0 });
 
+  const collapsedGroupIds = new Set(groups.filter((g) => g.collapsed === 1).map((g) => g.id));
+  const hiddenNodeIds = new Set(nodes.filter((n) => n.group_id && collapsedGroupIds.has(n.group_id)).map((n) => n.id));
+  const visibleNodes = nodes.filter((n) => !hiddenNodeIds.has(n.id));
+
+  const groupBounds = (group: NodeGroup) => {
+    const members = nodes.filter((n) => n.group_id === group.id);
+    if (!members.length) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const member of members) {
+      const size = nodeSize(member);
+      const off = dragOffset(member.id);
+      minX = Math.min(minX, member.x + off.x);
+      minY = Math.min(minY, member.y + off.y);
+      maxX = Math.max(maxX, member.x + off.x + size.w);
+      maxY = Math.max(maxY, member.y + off.y + size.h);
+    }
+    const collapsed = group.collapsed === 1;
+    return {
+      x: minX - 26,
+      y: minY - 52,
+      w: collapsed ? 236 : Math.max(280, maxX - minX + 52),
+      h: collapsed ? 40 : maxY - minY + 78,
+    };
+  };
+
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
 
   return (
@@ -286,21 +325,76 @@ export function CanvasStage({
       }}
     >
       <div className="canvas-world" style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}>
-        {groups.map((group) => (
-          <div
-            key={group.id}
-            className="canvas-group"
-            style={{
-              left: group.x,
-              top: group.y,
-              width: group.w,
-              height: group.h,
-              borderColor: group.color ?? 'rgba(124,92,255,.3)',
-            }}
-          >
-            <span>{group.name}</span>
-          </div>
-        ))}
+        {groups.map((group) => {
+          const box = groupBounds(group);
+          if (!box) return null;
+          const collapsed = group.collapsed === 1;
+          const count = nodes.filter((n) => n.group_id === group.id).length;
+          return (
+            <div
+              key={group.id}
+              className={classNames('canvas-group', collapsed && 'collapsed')}
+              style={{
+                left: box.x,
+                top: box.y,
+                width: box.w,
+                height: box.h,
+                borderColor: group.color ?? 'rgba(124,92,255,.3)',
+              }}
+            >
+              <div
+                className="canvas-group__head"
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingGroup(group.id);
+                  setGroupName(group.name ?? '');
+                }}
+              >
+                <button
+                  className="icon-btn"
+                  title={collapsed ? '展开分组' : '折叠分组'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleGroup(group);
+                  }}
+                >
+                  {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                </button>
+                {editingGroup === group.id ? (
+                  <input
+                    className="canvas-group__name"
+                    autoFocus
+                    value={groupName}
+                    onChange={(e) => setGroupName(e.target.value)}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onBlur={() => {
+                      onRenameGroup(group, groupName);
+                      setEditingGroup(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
+                      else if (e.key === 'Escape') setEditingGroup(null);
+                    }}
+                  />
+                ) : (
+                  <b className="ellipsis">{group.name}</b>
+                )}
+                <span className="dim">{count} 节点</span>
+                <button
+                  className="icon-btn"
+                  title="取消分组（节点保留）"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUngroup(group);
+                  }}
+                >
+                  <Ungroup size={12} />
+                </button>
+              </div>
+            </div>
+          );
+        })}
         <svg className="canvas-edge-layer" width="1" height="1">
           <defs>
             <marker id="xg-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -310,7 +404,7 @@ export function CanvasStage({
           {edges.map((edge) => {
             const src = nodeById.get(edge.src_id);
             const dst = nodeById.get(edge.dst_id);
-            if (!src || !dst) return null;
+            if (!src || !dst || hiddenNodeIds.has(src.id) || hiddenNodeIds.has(dst.id)) return null;
             const s = nodeSize(src);
             const d = nodeSize(dst);
             const offS = dragOffset(src.id);
@@ -356,7 +450,7 @@ export function CanvasStage({
             : null}
         </svg>
 
-        {nodes.map((node) => {
+        {visibleNodes.map((node) => {
           const meta = nodeMeta(node.type);
           const size = nodeSize(node);
           const off = dragOffset(node.id);
@@ -453,7 +547,7 @@ export function CanvasStage({
           }}
         />
       ) : null}
-      {nodes.length === 0 ? (
+      {visibleNodes.length === 0 ? (
         <div className="canvas-empty-hint">
           <Wand2 size={22} />
           <b>空白画布</b>

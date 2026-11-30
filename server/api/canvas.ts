@@ -47,6 +47,20 @@ function findNode(nodeId: string): { projectId: string; canvas: Canvas; node: Ca
   throw new ApiError(404, 'NOT_FOUND', '节点不存在');
 }
 
+function findGroup(groupId: string): { projectId: string; group: NodeGroup; canvas: Canvas } {
+  for (const projectId of listProjectIds()) {
+    try {
+      const group = get<NodeGroup>(db(projectId), 'SELECT * FROM node_group WHERE id = ?', groupId);
+      if (!group) continue;
+      const canvas = get<Canvas>(db(projectId), 'SELECT * FROM canvas WHERE id = ?', group.canvas_id);
+      if (canvas) return { projectId, group, canvas };
+    } catch {
+      /* skip */
+    }
+  }
+  throw new ApiError(404, 'NOT_FOUND', '分组不存在');
+}
+
 function nodeView(projectId: string, node: CanvasNode): CanvasNode {
   const database = db(projectId);
   const versions = all<NodeVersion>(database, 'SELECT * FROM node_version WHERE node_id = ? ORDER BY created_at DESC', node.id);
@@ -252,6 +266,91 @@ export function registerCanvasRoutes(): void {
   delRoute('/api/canvases/:canvasId', ({ params }) => {
     const { projectId, canvas } = findCanvas(params.canvasId);
     run(db(projectId), 'DELETE FROM canvas WHERE id = ?', canvas.id);
+    return { ok: true };
+  });
+
+  postRoute('/api/canvases/:canvasId/groups', ({ params, body }) => {
+    const { projectId, canvas } = findCanvas(params.canvasId);
+    const input = (body ?? {}) as { name?: string; color?: string; node_ids?: string[] };
+    const nodeIds = (input.node_ids ?? []).filter(Boolean);
+    if (!nodeIds.length) throw badRequest('先选中要分组的节点', 'node_ids');
+    const database = db(projectId);
+    const members = nodeIds
+      .map((id) => get<CanvasNode>(database, 'SELECT * FROM node WHERE id = ? AND canvas_id = ?', id, canvas.id))
+      .filter((n): n is CanvasNode => Boolean(n));
+    if (!members.length) throw badRequest('没有可分组节点', 'node_ids');
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const node of members) {
+      const meta = NODE_TYPES.find((item) => item.type === node.type);
+      const w = node.w ?? meta?.w ?? 240;
+      const h = node.h ?? meta?.h ?? 160;
+      minX = Math.min(minX, node.x);
+      minY = Math.min(minY, node.y);
+      maxX = Math.max(maxX, node.x + w);
+      maxY = Math.max(maxY, node.y + h);
+    }
+    const id = uid('grp_');
+    const groupCount = Number(all<{ n: number }>(database, 'SELECT COUNT(*) AS n FROM node_group WHERE canvas_id = ?', canvas.id)[0]?.n ?? 0);
+    const group: NodeGroup = {
+      id,
+      canvas_id: canvas.id,
+      name: input.name?.trim() || `分组 ${groupCount + 1}`,
+      color: input.color ?? '#7c5cff',
+      x: minX - 26,
+      y: minY - 52,
+      w: maxX - minX + 52,
+      h: maxY - minY + 78,
+      collapsed: 0,
+    };
+    run(
+      database,
+      'INSERT INTO node_group (id, canvas_id, name, color, x, y, w, h, collapsed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)',
+      group.id,
+      group.canvas_id,
+      group.name,
+      group.color,
+      group.x,
+      group.y,
+      group.w,
+      group.h,
+    );
+    for (const node of members) {
+      run(database, 'UPDATE node SET group_id = ?, updated_at = ? WHERE id = ?', id, now(), node.id);
+    }
+    return { group, node_ids: members.map((n) => n.id) };
+  });
+
+  patchRoute('/api/groups/:groupId', ({ params, body }) => {
+    const { projectId, group } = findGroup(params.groupId);
+    const input = (body ?? {}) as { name?: string; color?: string; collapsed?: boolean };
+    const database = db(projectId);
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    if (input.name !== undefined) {
+      sets.push('name = ?');
+      values.push(String(input.name).slice(0, 60));
+    }
+    if (input.color !== undefined) {
+      sets.push('color = ?');
+      values.push(input.color);
+    }
+    if (input.collapsed !== undefined) {
+      sets.push('collapsed = ?');
+      values.push(input.collapsed ? 1 : 0);
+    }
+    if (sets.length) run(database, `UPDATE node_group SET ${sets.join(', ')} WHERE id = ?`, ...values, group.id);
+    const updated = get<NodeGroup>(database, 'SELECT * FROM node_group WHERE id = ?', group.id) as NodeGroup;
+    return updated;
+  });
+
+  delRoute('/api/groups/:groupId', ({ params }) => {
+    const { projectId, group } = findGroup(params.groupId);
+    const database = db(projectId);
+    run(database, 'UPDATE node SET group_id = NULL, updated_at = ? WHERE group_id = ?', now(), group.id);
+    run(database, 'DELETE FROM node_group WHERE id = ?', group.id);
     return { ok: true };
   });
 

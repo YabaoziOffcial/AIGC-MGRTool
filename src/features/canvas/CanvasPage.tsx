@@ -4,6 +4,7 @@ import {
   ChevronDown,
   Download,
   Layers,
+  LayoutDashboard,
   Loader2,
   Maximize,
   Minus,
@@ -54,6 +55,54 @@ function readData(raw: string | null | undefined): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+/** 简化 Sugiyama：按连线做最长路径分层，同层纵向排列。 */
+function autoLayoutPositions(nodes: CanvasNode[], edges: CanvasEdge[]): { id: string; x: number; y: number }[] {
+  const ids = new Set(nodes.map((n) => n.id));
+  const adjacency = new Map<string, string[]>();
+  const indegree = new Map<string, number>();
+  for (const node of nodes) indegree.set(node.id, 0);
+  for (const edge of edges) {
+    if (!ids.has(edge.src_id) || !ids.has(edge.dst_id)) continue;
+    const list = adjacency.get(edge.src_id) ?? [];
+    list.push(edge.dst_id);
+    adjacency.set(edge.src_id, list);
+    indegree.set(edge.dst_id, (indegree.get(edge.dst_id) ?? 0) + 1);
+  }
+  const queue = nodes.filter((n) => (indegree.get(n.id) ?? 0) === 0).map((n) => n.id);
+  const layer = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+  const ordered: string[] = [];
+  while (queue.length) {
+    const id = queue.shift()!;
+    ordered.push(id);
+    for (const next of adjacency.get(id) ?? []) {
+      layer.set(next, Math.max(layer.get(next) ?? 0, (layer.get(id) ?? 0) + 1));
+      indegree.set(next, (indegree.get(next) ?? 0) - 1);
+      if ((indegree.get(next) ?? 0) === 0) queue.push(next);
+    }
+  }
+  for (const node of nodes) if (!ordered.includes(node.id)) ordered.push(node.id);
+
+  const byLayer = new Map<number, CanvasNode[]>();
+  for (const node of nodes) {
+    const index = layer.get(node.id) ?? 0;
+    const list = byLayer.get(index) ?? [];
+    list.push(node);
+    byLayer.set(index, list);
+  }
+  const startX = 80;
+  const startY = 80;
+  const gapX = 360;
+  const gapY = 220;
+  const positions: { id: string; x: number; y: number }[] = [];
+  for (const [index, list] of [...byLayer.entries()].sort((a, b) => a[0] - b[0])) {
+    list.sort((a, b) => a.y - b.y || a.type.localeCompare(b.type) || a.id.localeCompare(b.id));
+    list.forEach((node, row) => {
+      positions.push({ id: node.id, x: Math.round(startX + index * gapX), y: Math.round(startY + row * gapY) });
+    });
+  }
+  return positions;
 }
 
 export function CanvasPage({ project, query }: { project: ProjectSummary; query: URLSearchParams }) {
@@ -401,6 +450,141 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
     }
   };
 
+  const createGroup = async () => {
+    if (!canvasId || !selected.size) return;
+    const nodeIds = [...selected];
+    const name = `分组 ${groups.length + 1}`;
+    try {
+      const result = await api.canvases.createGroup(canvasId, { node_ids: nodeIds, name });
+      let activeGroupId = result.group.id;
+      setGroups((prev) => [...prev, result.group]);
+      setNodes((prev) => prev.map((n) => (result.node_ids.includes(n.id) ? { ...n, group_id: result.group.id } : n)));
+      history.push({
+        label: '创建分组',
+        undo: async () => {
+          await api.canvases.deleteGroup(activeGroupId);
+          setGroups((prev) => prev.filter((g) => g.id !== activeGroupId));
+          setNodes((prev) => prev.map((n) => (n.group_id === activeGroupId ? { ...n, group_id: null } : n)));
+        },
+        redo: async () => {
+          const again = await api.canvases.createGroup(canvasId, { node_ids: result.node_ids, name: result.group.name ?? undefined });
+          activeGroupId = again.group.id;
+          setGroups((prev) => [...prev, again.group]);
+          setNodes((prev) => prev.map((n) => (again.node_ids.includes(n.id) ? { ...n, group_id: again.group.id } : n)));
+        },
+      });
+      toast(`已创建「${result.group.name}」`, 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const toggleGroup = async (group: NodeGroup) => {
+    const next = !group.collapsed;
+    try {
+      const updated = await api.canvases.updateGroup(group.id, { collapsed: next });
+      setGroups((prev) => prev.map((g) => (g.id === group.id ? updated : g)));
+      if (next) {
+        setSelected((prev) => {
+          const memberIds = new Set(nodes.filter((n) => n.group_id === group.id).map((n) => n.id));
+          const copy = new Set(prev);
+          for (const id of memberIds) copy.delete(id);
+          return copy;
+        });
+      }
+      history.push({
+        label: next ? '折叠分组' : '展开分组',
+        undo: async () => {
+          const back = await api.canvases.updateGroup(group.id, { collapsed: !next });
+          setGroups((prev) => prev.map((g) => (g.id === group.id ? back : g)));
+        },
+        redo: async () => {
+          const again = await api.canvases.updateGroup(group.id, { collapsed: next });
+          setGroups((prev) => prev.map((g) => (g.id === group.id ? again : g)));
+        },
+      });
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const renameGroup = async (group: NodeGroup, name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed === group.name) return;
+    try {
+      const updated = await api.canvases.updateGroup(group.id, { name: trimmed });
+      setGroups((prev) => prev.map((g) => (g.id === group.id ? updated : g)));
+      history.push({
+        label: '重命名分组',
+        undo: async () => {
+          const back = await api.canvases.updateGroup(group.id, { name: group.name ?? undefined });
+          setGroups((prev) => prev.map((g) => (g.id === group.id ? back : g)));
+        },
+        redo: async () => {
+          const again = await api.canvases.updateGroup(group.id, { name: trimmed });
+          setGroups((prev) => prev.map((g) => (g.id === group.id ? again : g)));
+        },
+      });
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const ungroup = async (group: NodeGroup) => {
+    if (!canvasId) return;
+    const memberIds = nodes.filter((n) => n.group_id === group.id).map((n) => n.id);
+    try {
+      await api.canvases.deleteGroup(group.id);
+      setGroups((prev) => prev.filter((g) => g.id !== group.id));
+      setNodes((prev) => prev.map((n) => (n.group_id === group.id ? { ...n, group_id: null } : n)));
+      let activeGroupId = group.id;
+      history.push({
+        label: '取消分组',
+        undo: async () => {
+          const again = await api.canvases.createGroup(canvasId, { node_ids: memberIds, name: group.name ?? undefined, color: group.color ?? undefined });
+          activeGroupId = again.group.id;
+          setGroups((prev) => [...prev, again.group]);
+          setNodes((prev) => prev.map((n) => (again.node_ids.includes(n.id) ? { ...n, group_id: again.group.id } : n)));
+        },
+        redo: async () => {
+          await api.canvases.deleteGroup(activeGroupId);
+          setGroups((prev) => prev.filter((g) => g.id !== activeGroupId));
+          setNodes((prev) => prev.map((n) => (n.group_id === activeGroupId ? { ...n, group_id: null } : n)));
+        },
+      });
+      toast('已取消分组，节点保留', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const autoLayout = async () => {
+    if (!canvasId || !mergedNodes.length) return;
+    const before = mergedNodes.map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    const after = autoLayoutPositions(mergedNodes, edges);
+    try {
+      await applyMoves(after);
+      history.push({ label: '自动排版', undo: () => applyMoves(before), redo: () => applyMoves(after) });
+      const stage = document.querySelector('.canvas-stage')?.getBoundingClientRect();
+      const width = stage?.width ?? 1000;
+      const height = stage?.height ?? 700;
+      const minX = Math.min(...after.map((p) => p.x));
+      const minY = Math.min(...after.map((p) => p.y));
+      const sizeById = new Map(mergedNodes.map((n) => [n.id, { w: n.w ?? 260, h: n.h ?? 180 }]));
+      const maxX = Math.max(...after.map((p) => p.x + (sizeById.get(p.id)?.w ?? 260)));
+      const maxY = Math.max(...after.map((p) => p.y + (sizeById.get(p.id)?.h ?? 180)));
+      const zoom = Math.min(1, Math.max(0.2, Math.min((width - 120) / Math.max(1, maxX - minX), (height - 120) / Math.max(1, maxY - minY))));
+      persistViewport({
+        zoom,
+        x: width / 2 - ((minX + maxX) / 2) * zoom,
+        y: height / 2 - ((minY + maxY) / 2) * zoom,
+      });
+      toast('已按连线分层排版', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
   const generateNode = async (node: CanvasNode) => {
     const data = readData(node.data_json);
     try {
@@ -619,6 +803,11 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         else void doUndo();
         return;
       }
+      if (mod && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        void createGroup();
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         setSelected(new Set(mergedNodes.map((n) => n.id)));
@@ -773,6 +962,12 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         <button className="icon-btn" disabled={!history.canRedo} title={history.redoLabel ? `重做：${history.redoLabel}（⌘⇧Z）` : '重做（⌘⇧Z）'} onClick={() => void doRedo()}>
           <Redo2 size={15} />
         </button>
+        <button className="icon-btn" disabled={!mergedNodes.length} title="自动排版（按连线分层）" onClick={() => void autoLayout()}>
+          <LayoutDashboard size={15} />
+        </button>
+        <button className="icon-btn" disabled={!selected.size} title="分组选中节点（⌘G）" onClick={() => void createGroup()}>
+          <Boxes size={15} />
+        </button>
         <button className={classNames('icon-btn', paletteOpen && 'active')} title="节点面板" onClick={() => setPaletteOpen((v) => !v)}>
           {paletteOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
         </button>
@@ -841,6 +1036,9 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
             onDeleteEdge={deleteEdge}
             onDropAsset={dropAsset}
             onDropFiles={importFiles}
+            onToggleGroup={(group) => void toggleGroup(group)}
+            onRenameGroup={(group, name) => void renameGroup(group, name)}
+            onUngroup={(group) => void ungroup(group)}
             actions={{
               rerun: (node) => void generateNode(node),
               duplicate: (node) => void duplicateNode(node),

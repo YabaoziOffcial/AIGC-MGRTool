@@ -15,6 +15,7 @@ import type {
   ExportRecord,
   GenerateNodeInput,
   GenerateShotInput,
+  NodeGroup,
   ProjectSummary,
   Shot,
   ShotGenerateResult,
@@ -176,6 +177,11 @@ export const api = {
     deleteNode: (nodeId: string) => request<{ ok: boolean }>('DELETE', `/api/nodes/${nodeId}`),
     duplicateNode: (nodeId: string) => request<CanvasNode>('POST', `/api/nodes/${nodeId}/duplicate`, {}),
     restoreNode: (canvasId: string, payload: unknown) => request<CanvasNode>('POST', `/api/canvases/${canvasId}/nodes/restore`, payload),
+    createGroup: (canvasId: string, payload: { name?: string; color?: string; node_ids: string[] }) =>
+      request<{ group: NodeGroup; node_ids: string[] }>('POST', `/api/canvases/${canvasId}/groups`, payload),
+    updateGroup: (groupId: string, payload: { name?: string; color?: string; collapsed?: boolean }) =>
+      request<NodeGroup>('PATCH', `/api/groups/${groupId}`, payload),
+    deleteGroup: (groupId: string) => request<{ ok: boolean }>('DELETE', `/api/groups/${groupId}`),
     connect: (canvasId: string, srcId: string, dstId: string, dstPort: string) =>
       request<{ edge: { id: string }; replaced: number }>('POST', `/api/canvases/${canvasId}/edges`, { src_id: srcId, dst_id: dstId, dst_port: dstPort }),
     disconnect: (edgeId: string) => request<{ ok: boolean }>('DELETE', `/api/edges/${edgeId}`),

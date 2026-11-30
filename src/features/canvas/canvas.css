@@ -713,3 +713,60 @@
     flex-basis: 210px;
   }
 }
+
+/* 分组框 */
+.canvas-group {
+  position: absolute;
+  border: 1px dashed rgba(124, 92, 255, 0.32);
+  border-radius: 16px;
+  background: rgba(124, 92, 255, 0.035);
+  pointer-events: none;
+}
+.canvas-group.collapsed {
+  border-style: solid;
+  background: rgba(124, 92, 255, 0.075);
+}
+.canvas-group__head {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: #15151d;
+  border: 1px solid rgba(124, 92, 255, 0.28);
+  color: var(--text-2);
+  font-size: 11px;
+  pointer-events: auto;
+  max-width: calc(100% - 20px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+.canvas-group__head b {
+  max-width: 150px;
+  font-weight: 600;
+  color: var(--text);
+}
+.canvas-group__head .icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  flex: 0 0 auto;
+}
+.canvas-group__head .dim {
+  white-space: nowrap;
+  font-size: 10px;
+}
+.canvas-group__name {
+  width: 118px;
+  height: 20px;
+  background: var(--panel-2);
+  border: 1px solid var(--line-2);
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 11px;
+  padding: 0 6px;
+  outline: none;
+}

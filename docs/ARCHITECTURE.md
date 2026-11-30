@@ -151,7 +151,7 @@ src/
 - **路由**：`#/`、`#/settings`、`#/p/:id/{overview|script|storyboard|canvas|assets|delivery|settings}`，查询参数承载 `chapter/canvas/asset/shot` 深链。
 - **状态**：单一 `useApp` store 存 bootstrap / 项目 / 设置 / 任务 / Toast，以及对各领域的 `versions` 失效计数；SSE 事件只更新计数，页面 hooks 依赖计数重新拉取。
 - **分镜内核**：一份 `shots + commands`，表格与卡片只是渲染层；切换视图保留选中项。
-- **画布**：交互完全在 `CanvasStage`（平移 / 缩放 / 拖动 / 框选 / 连线 / 小地图），页面只做持久化与面板，拖动结束才写库。`n- **撤销栈**：`useHistory` 保存 50 条命令（undo/redo 闭包），画布与分镜的编辑、创建、复制、移动、连线、删除各自包成命令；删除走快照恢复端点，文件保留。
+- **画布**：交互完全在 `CanvasStage`（平移 / 缩放 / 拖动 / 框选 / 连线 / 小地图），页面只做持久化与面板，拖动结束才写库。`n- **撤销栈**：`useHistory` 保存 50 条命令（undo/redo 闭包），画布与分镜的编辑、创建、复制、移动、连线、删除各自包成命令；删除走快照恢复端点，文件保留。`n- **自动排版 / 分组**：前端按连线做最长路径分层后批量 `moveNodes`；分组框由成员节点实时包围盒计算，折叠时隐藏成员与连线；分组增删改与排版都包成撤销命令。
 
 ## 9. 交付包
 
