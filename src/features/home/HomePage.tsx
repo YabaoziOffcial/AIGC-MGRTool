@@ -450,7 +450,8 @@ function CreateProjectModal({
   const [description, setDescription] = useState('');
   const [genre, setGenre] = useState('都市');
   const [style, setStyle] = useState('rain-neon');
-  const [ratio, setRatio] = useState<AspectRatio>('16:9');
+  const defaultAspect = useApp((s) => s.settings.default_aspect);
+  const [ratio, setRatio] = useState<AspectRatio>(defaultAspect);
   const [template, setTemplate] = useState<'blank' | 'demo'>('blank');
   const [busy, setBusy] = useState(false);
 
@@ -460,7 +461,7 @@ function CreateProjectModal({
       setDescription('');
       setGenre('都市');
       setStyle('rain-neon');
-      setRatio('16:9');
+      setRatio(defaultAspect);
       setTemplate('blank');
     }
   }, [open]);

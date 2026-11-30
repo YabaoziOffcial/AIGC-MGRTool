@@ -11,7 +11,7 @@ let shuttingDown = false;
 function start(name, command, args) {
   const child = spawn(command, args, {
     stdio: 'inherit',
-    shell: isWin,
+    shell: false,
     env: { ...process.env, FORCE_COLOR: '1' },
   });
   children.push({ name, child });
@@ -44,4 +44,4 @@ console.log('  API   http://127.0.0.1:4317');
 console.log('  Web   http://127.0.0.1:5199\n');
 
 start('server', process.execPath, ['server/index.ts']);
-start('web', isWin ? 'npx.cmd' : 'npx', ['vite', '--port', '5199', '--strictPort']);
+start('web', process.execPath, ['node_modules/vite/bin/vite.js', '--port', '5199', '--strictPort']);

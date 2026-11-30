@@ -165,8 +165,8 @@ function Sidebar() {
         <button className="project-switch" onClick={() => setSwitcherOpen((v) => !v)} title={project ? '切换项目' : '选择项目'}>
           <span className="project-switch__dot">{project ? initials(project.name) : <FolderKanban size={13} />}</span>
           <span className="project-switch__meta">
-            <b>{project ? project.name : '选择项目'}</b>
-            <span>{project ? `${project.stats.chapter_count} 集 · ${project.stats.shot_count} 条分镜` : `${projects.length} 个项目`}</span>
+            <b>{project ? project.name : '全部项目'}</b>
+            <span>{project ? `${project.stats.chapter_count} 集 · ${project.stats.shot_count} 条分镜` : `${projects.length} 个项目 · 点击切换`}</span>
           </span>
           <ChevronDown size={13} style={{ color: 'var(--dim)', marginLeft: 'auto' }} />
         </button>
