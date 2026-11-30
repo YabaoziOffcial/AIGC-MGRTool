@@ -396,3 +396,45 @@
     position: static;
   }
 }
+
+/* 模型接入配置 */
+.model-connect {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.model-connect__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.model-connect textarea.input {
+  resize: vertical;
+  line-height: 1.6;
+  font-size: 11px;
+}
+.models-test {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+}
+.models-test.ok {
+  color: var(--ok);
+  border-color: rgba(61, 220, 151, 0.3);
+  background: rgba(61, 220, 151, 0.06);
+}
+.models-test.err {
+  color: var(--err);
+  border-color: rgba(255, 99, 120, 0.3);
+  background: rgba(255, 99, 120, 0.06);
+}
+@media (max-width: 1100px) {
+  .model-connect__grid { grid-template-columns: 1fr; }
+}

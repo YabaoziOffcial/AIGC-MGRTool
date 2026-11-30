@@ -46,6 +46,22 @@ type BusEvent =
 
 ---
 
+## 模型接入
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/models` | `{models, config}`；按配置动态标记 ready；config 不含明文 Key，仅 `cloud_api_key_set` |
+| POST | `/api/models/config` | 保存 ComfyUI / 云端通道；`cloud_api_key` 省略则保留旧值，传空串清除 |
+| POST | `/api/models/test` | `{channel: 'comfy' \| 'cloud'}` 连通性测试，返回 `{ok, message, latency_ms}` |
+| GET | `/api/models/preflight?model_key=` | `{mode: 'real' \| 'demo', adapter, reason}`，生成前预检 |
+
+配置保存在 `data/models.json`（POSIX 下 0600），不进入项目目录、不随导出传播。
+
+ComfyUI 工作流模板为 API 格式 JSON，支持占位符：`{{prompt}} {{negative}} {{seed}} {{width}} {{height}} {{duration}} {{ratio}}`。服务端流程：`POST /prompt` → 轮询 `GET /history/:id` → `GET /view` 下载。
+
+云端通道支持 `cloud_provider: 'ark'`（方舟 `/images/generations`、`/contents/generations/tasks`）与 `'openai'`（`/images/generations`、`/videos/generations` + 轮询）。
+
+---
 ## 项目 / 剧集
 
 | 方法 | 路径 | 说明 |

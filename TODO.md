@@ -7,16 +7,19 @@
 
 ## 下一批（P0）· 让产物变成真的
 
-### 1. 真实模型接入（本地 / 云双通道）
+### 1. 真实模型接入（本地 / 云双通道）· v0.3 已完成框架
 
-- [ ] 抽出 `ModelAdapter` 接口：`generateImage(params) / generateVideo(params) / cancel(taskId)`
-- [ ] **本地 ComfyUI** 适配器：通过 HTTP API 提交 workflow，轮询历史，下载产物到 `renders/`
-- [ ] **云端 API** 适配器：即梦 Seedream / Seedance 2.5、可灵 3.0（先做 1 家即可）
-- [ ] 设置页「模型管理」支持填写 API Key / Base URL / ComfyUI 地址，做连通性测试
-- [ ] 生成前预检：云端 → 额度；本地 → 显存；不可用时给出可执行建议（卸载 / 降分辨率 / 换云）
-- [ ] 未配置模型时继续回落到演示引擎，但**必须**在生成确认弹窗里明确提示
+- [x] `ModelAdapter` 接口：`generate(input, onStage)`，返回真实文件字节 + 媒体类型 + 延迟元数据
+- [x] **本地 ComfyUI**：`/prompt` 提交 → 轮询 `/history` → `/view` 下载；工作流模板支持 `{{prompt}} {{negative}} {{seed}} {{width}} {{height}} {{duration}} {{ratio}}`
+- [x] **云端 API**：火山方舟（Seedream 图片 / Seedance 视频任务）+ OpenAI 兼容（images / videos），任务轮询与失败分类
+- [x] 设置页「模型管理」：ComfyUI 地址 / 工作流模板 / 云端 Base URL / API Key / 模型 ID，保存与连通性测试
+- [x] 生成前预检接口 `GET /api/models/preflight`，模型列表按配置动态标记 ready；弹窗明确提示是否回落演示引擎
+- [x] 未配置 / 关闭通道时安全回落演示引擎；配置后真实失败会标记失败并给出错误，不静默冒充
+- [ ] 显存 / 额度实时预检（当前只做连通性）
+- [ ] 首帧 / 尾帧 / 参考图传给适配器（当前只传文本与尺寸、时长）
+- [ ] 可灵等其它 provider；取消上游任务
 
-**验收**：选一个云端模型生成一条分镜，产物为真实 JPG/MP4，参数快照与服务端版本记录完整。
+**验收**：mock ComfyUI 与 mock 方舟实测生成真实 MP4 / PNG（参数快照含 `real:true` 与 adapter 延迟）；关闭通道后自动回落演示引擎。真实云厂商联调需要填入有效 API Key。
 
 ### 2. ffmpeg 合成与真实成片（v0.2 已完成主体）
 

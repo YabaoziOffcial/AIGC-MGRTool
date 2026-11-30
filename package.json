@@ -1,7 +1,7 @@
 {
   "name": "aigc-mgr-tool",
   "private": true,
-  "version": "0.2.1",
+  "version": "0.3.0",
   "displayName": "叙光 Studio · 本地 AIGC 短剧制片台",
   "description": "叙光 Studio · 本地 AIGC 短剧制片台：剧本、资产、分镜、无限画布、任务队列与交付，一条本地链路。",
   "type": "module",

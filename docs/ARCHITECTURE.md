@@ -117,6 +117,12 @@ enqueue → queued → running → done
 
 `reconcileOnBoot()` 把 `running` 任务置为 `interrupted`，目标状态回退为 `failed`，UI 可一键重试；`queued` 任务保留并继续执行。草稿项目 / 被删任务不会产生孤儿版本。
 
+## 6.5 模型接入
+
+- 配置存在 `data/models.json`（不进入项目、不随导出传播）；`publicModelConfig()` 对 UI 隐藏明文 Key，只暴露 `cloud_api_key_set`。
+- `resolveModelAdapter(modelKey)` 根据通道开关、地址、工作流模板、Key 与模型 ID 决定是否返回适配器；**返回 null = 演示引擎**，这是回落边界的唯一判定。
+- 任务落盘时 `finalizeTask` 先尝试适配器：真实字节写入 `renders/`，图片走 sharp 缩略图，视频抽帧做海报；失败按 `AdapterError.code` 归为 PARAM / MODERATION / NETWORK / QUOTA 并标记失败，不静默伪装成功。
+- ComfyUI：提交 API 格式工作流（占位符注入）→ 轮询 `/history` → `/view` 下载；云端：方舟或 OpenAI 兼容的提交 + 轮询 + 下载。
 ## 7. 演示渲染与媒体流水线
 
 `renderScene({ prompt, ratio, seed, styleId, animated, durationSec, camera })`

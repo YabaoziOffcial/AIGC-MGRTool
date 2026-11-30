@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Clapperboard, Info, Sparkles, Zap } from 'lucide-react';
-import type { GenMode, ShotWithVersions } from '../../../shared/types.ts';
+import type { GenMode, ModelSpec, ShotWithVersions } from '../../../shared/types.ts';
 import { ASPECT_RATIOS, GEN_MODES, MODELS } from '../../../shared/constants.ts';
 import { api } from '../../lib/api.ts';
 import { classNames, formatDuration, randomRequestId } from '../../lib/format.ts';
@@ -23,6 +23,7 @@ export function GenerateDialog({
 }) {
   const toast = useApp((s) => s.toast);
   const [modelKey, setModelKey] = useState('demo-vid');
+  const [modelList, setModelList] = useState<ModelSpec[]>(MODELS);
   const [genMode, setGenMode] = useState<GenMode>('first_frame');
   const [ratio, setRatio] = useState('16:9');
   const [duration, setDuration] = useState(5);
@@ -44,8 +45,16 @@ export function GenerateDialog({
     setRetryFailedOnly(false);
   }, [open, shot?.id]);
 
+  useEffect(() => {
+    if (!open) return;
+    void api.models
+      .list()
+      .then((result) => setModelList(result.models))
+      .catch(() => undefined);
+  }, [open]);
+
   const [minDur, maxDur] = durationRange(modelKey);
-  const model = modelOf(modelKey);
+  const model = modelList.find((item) => item.key === modelKey) ?? modelOf(modelKey);
   const availability = shot ? modeAvailability(shot) : [];
   const unavailable = availability.find((a) => a.key === genMode && !a.available);
 
@@ -128,7 +137,7 @@ export function GenerateDialog({
               <select className="select" value={modelKey} onChange={(e) => { setModelKey(e.target.value); const [lo, hi] = durationRange(e.target.value); setDuration(Math.min(hi, Math.max(lo, duration))); }}>
                 {['local', 'cloud'].map((channel) => (
                   <optgroup key={channel} label={channel === 'local' ? '本地通道' : '云端通道'}>
-                    {MODELS.filter((m) => m.kind === 'video' && m.channel === channel).map((m) => (
+                    {modelList.filter((m) => m.kind === 'video' && m.channel === channel).map((m) => (
                       <option key={m.key} value={m.key}>
                         {m.name}{m.status === 'demo' ? ' · 演示' : m.status === 'needs_key' ? ' · 待接入' : ''}
                       </option>
@@ -176,7 +185,7 @@ export function GenerateDialog({
             <div className="gen-notice">
               <Info size={14} />
               <span>
-                {model.name} 尚未接入真实接口，本次由<strong>内置演示引擎</strong>产出动态占位素材；参数快照、版本记录、成本口径与真实模型一致。
+                {model.name} 尚未接入真实接口，本次由<strong>内置演示引擎</strong>产出占位素材；到「设置 → 模型管理」配置 ComfyUI 或云端 API 后即可生成真实视频。
               </span>
             </div>
           ) : null}

@@ -18,7 +18,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
-import type { AppBootstrap } from '../../../shared/types.ts';
+import type { AppBootstrap, ModelsResponse, PublicModelConfig } from '../../../shared/types.ts';
 import { MODELS, SHORTCUTS } from '../../../shared/constants.ts';
 import { api } from '../../lib/api.ts';
 import { useAsync } from '../../lib/hooks.ts';
@@ -190,17 +190,157 @@ function GeneralTab({ boot }: { boot: AppBootstrap | null }) {
 }
 
 function ModelsTab() {
+  const toast = useApp((s) => s.toast);
   const [kind, setKind] = useState<'image' | 'video'>('image');
-  const models = MODELS.filter((m) => m.kind === kind);
+  const [data, setData] = useState<ModelsResponse | null>(null);
+  const [keyInput, setKeyInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState<'comfy' | 'cloud' | null>(null);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string; latency_ms: number } | null>(null);
+
+  useEffect(() => {
+    void api.models
+      .list()
+      .then(setData)
+      .catch((err) => toast((err as Error).message, 'err'));
+  }, [toast]);
+
+  const config = data?.config ?? null;
+  const models = (data?.models ?? MODELS).filter((m) => m.kind === kind);
+  const patchConfig = (patch: Partial<PublicModelConfig>) =>
+    setData((prev) => (prev ? { ...prev, config: { ...prev.config, ...patch } } : prev));
+
+  const save = async () => {
+    if (!config) return;
+    setSaving(true);
+    try {
+      const next = await api.models.saveConfig({ ...config, cloud_api_key: keyInput || undefined });
+      setData(next);
+      setKeyInput('');
+      toast('模型配置已保存', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runTest = async (channel: 'comfy' | 'cloud') => {
+    setTesting(channel);
+    setTestResult(null);
+    try {
+      const result = await api.models.test(channel);
+      setTestResult(result);
+      toast(result.ok ? result.message : result.message, result.ok ? 'ok' : 'err');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    } finally {
+      setTesting(null);
+    }
+  };
+
   return (
     <div className="settings-stack">
       <div className="models-banner">
         <Sparkles size={16} />
         <div>
-          <b>演示引擎已就绪</b>
-          <span>真实模型接入是下一批的重点；在此之前，任何模型都会由内置渲染器兜底，导出与分镜链路不受影响。</span>
+          <b>真实模型接入（本地 ComfyUI / 云端 API）</b>
+          <span>配置后生成会调用真实模型并写入产物；未配置或关闭开关时自动回落到演示引擎，链路不受影响。</span>
         </div>
       </div>
+
+      {config ? (
+        <section className="panel pad">
+          <div className="row" style={{ gap: 10 }}>
+            <Cpu size={15} />
+            <b>本地通道 · ComfyUI</b>
+            <div className="spacer" />
+            <Switch checked={config.comfy_enabled} onChange={(v) => patchConfig({ comfy_enabled: v })} label="启用 ComfyUI" />
+          </div>
+          {config.comfy_enabled ? (
+            <div className="model-connect">
+              <Field label="ComfyUI 地址" hint="默认 http://127.0.0.1:8188，需要 ComfyUI 以 --listen 启动">
+                <input className="input" value={config.comfy_url} onChange={(e) => patchConfig({ comfy_url: e.target.value })} placeholder="http://127.0.0.1:8188" />
+              </Field>
+              <Field
+                label="工作流模板（ComfyUI API 格式 JSON）"
+                hint="流程：/prompt 提交 → /history 轮询 → /view 下载。占位符：{{prompt}} {{negative}} {{seed}} {{width}} {{height}} {{duration}} {{ratio}}"
+              >
+                <textarea
+                  className="input mono"
+                  rows={7}
+                  value={config.comfy_workflow}
+                  onChange={(e) => patchConfig({ comfy_workflow: e.target.value })}
+                  placeholder='{"3":{"class_type":"KSampler","inputs":{"seed":{{seed}},"steps":20}},"6":{"class_type":"CLIPTextEncode","inputs":{"text":"{{prompt}}"}}}'
+                />
+              </Field>
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn sm" disabled={testing === 'comfy'} onClick={() => void runTest('comfy')}>
+                  {testing === 'comfy' ? <Loader2 size={12} className="spin" /> : <Activity size={12} />} 测试连接
+                </button>
+                <span className="dim">当前：{config.comfy_enabled ? '已启用（模板为空时不参与）' : '已关闭'}</span>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : (
+        <Loading />
+      )}
+
+      {config ? (
+        <section className="panel pad">
+          <div className="row" style={{ gap: 10 }}>
+            <Route size={15} />
+            <b>云端通道 · {config.cloud_provider === 'ark' ? '火山方舟' : 'OpenAI 兼容'}</b>
+            <div className="spacer" />
+            <Switch checked={config.cloud_enabled} onChange={(v) => patchConfig({ cloud_enabled: v })} label="启用云端 API" />
+          </div>
+          {config.cloud_enabled ? (
+            <div className="model-connect">
+              <div className="model-connect__grid">
+                <Field label="Provider">
+                  <select className="select" value={config.cloud_provider} onChange={(e) => patchConfig({ cloud_provider: e.target.value as 'ark' | 'openai' })}>
+                    <option value="ark">火山方舟（Seedream / Seedance）</option>
+                    <option value="openai">OpenAI 兼容（images / videos）</option>
+                  </select>
+                </Field>
+                <Field label="API Base URL">
+                  <input className="input" value={config.cloud_base_url} onChange={(e) => patchConfig({ cloud_base_url: e.target.value })} />
+                </Field>
+                <Field label={`API Key${config.cloud_api_key_set ? '（已保存，留空不修改）' : ''}`}>
+                  <input className="input" type="password" value={keyInput} onChange={(e) => setKeyInput(e.target.value)} placeholder={config.cloud_api_key_set ? '••••••••' : '粘贴 API Key'} />
+                </Field>
+                <Field label="图片模型 ID">
+                  <input className="input" value={config.cloud_image_model} onChange={(e) => patchConfig({ cloud_image_model: e.target.value })} placeholder="例如 doubao-seedream-4-0-250828" />
+                </Field>
+                <Field label="视频模型 ID">
+                  <input className="input" value={config.cloud_video_model} onChange={(e) => patchConfig({ cloud_video_model: e.target.value })} placeholder="例如 doubao-seedance-1-0-pro-250528" />
+                </Field>
+              </div>
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn sm" disabled={testing === 'cloud'} onClick={() => void runTest('cloud')}>
+                  {testing === 'cloud' ? <Loader2 size={12} className="spin" /> : <Activity size={12} />} 测试连接
+                </button>
+                <span className="dim">Key 只保存在本机 data/models.json，不会上传到其他服务。</span>
+              </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {testResult ? (
+        <div className={classNames('models-test', testResult.ok ? 'ok' : 'err')}>
+          {testResult.ok ? <Check size={13} /> : <Zap size={13} />} {testResult.message} · {testResult.latency_ms}ms
+        </div>
+      ) : null}
+
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn primary" disabled={!config || saving} onClick={() => void save()}>
+          {saving ? <Loader2 size={13} className="spin" /> : <Check size={13} />} 保存模型配置
+        </button>
+        <span className="dim">保存后新任务生效；已排队任务按提交时的配置执行。</span>
+      </div>
+
       <div className="seg">
         <button className={classNames(kind === 'image' && 'active')} onClick={() => setKind('image')}>图片模型</button>
         <button className={classNames(kind === 'video' && 'active')} onClick={() => setKind('video')}>视频模型</button>
@@ -218,7 +358,7 @@ function ModelsTab() {
               </div>
               <div className="spacer" />
               <Badge tone={model.status === 'ready' ? 'ok' : model.status === 'demo' ? 'run' : model.status === 'needs_key' ? 'warn' : 'idle'}>
-                {model.status === 'ready' ? '已就绪' : model.status === 'demo' ? '演示引擎' : model.status === 'needs_key' ? '待接入 API' : '未下载'}
+                {model.status === 'ready' ? '真实可用' : model.status === 'demo' ? '演示引擎' : model.status === 'needs_key' ? '待接入 API' : '未配置'}
               </Badge>
             </div>
             <p className="model-note">{model.note}</p>
@@ -231,9 +371,7 @@ function ModelsTab() {
             </div>
             <div className="model-foot">
               <span className="dim">能力：{model.supports.join(' · ')}</span>
-              <button className="btn sm ghost" disabled title="接入后可用">
-                {model.status === 'demo' ? '当前使用' : '配置'}
-              </button>
+              <Badge tone={model.status === 'ready' ? 'ok' : 'idle'}>{model.status === 'ready' ? '真实生成' : '自动回落演示'}</Badge>
             </div>
           </div>
         ))}

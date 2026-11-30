@@ -9,7 +9,7 @@ import type {
 
 export const APP_NAME = '叙光 Studio';
 export const APP_TAGLINE = '本地 AIGC 短剧制片台';
-export const APP_VERSION = '0.2.1';
+export const APP_VERSION = '0.3.0';
 
 /** 演示引擎默认值：没有接入真实模型/API Key 时，也能把全链路跑通。 */
 export const DEMO_MODEL = {

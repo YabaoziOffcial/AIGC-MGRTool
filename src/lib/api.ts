@@ -15,8 +15,10 @@ import type {
   ExportRecord,
   GenerateNodeInput,
   GenerateShotInput,
+  ModelsResponse,
   NodeGroup,
   ProjectSummary,
+  PublicModelConfig,
   Shot,
   ShotGenerateResult,
   ShotVersion,
@@ -205,6 +207,17 @@ export const api = {
   settings: {
     get: () => request<AppSettings>('GET', '/api/settings'),
     update: (patch: Partial<AppSettings>) => request<AppSettings>('PATCH', '/api/settings', patch),
+  },
+
+  models: {
+    list: () => request<ModelsResponse>('GET', '/api/models'),
+    saveConfig: (patch: Partial<PublicModelConfig> & { cloud_api_key?: string }) => request<ModelsResponse>('POST', '/api/models/config', patch),
+    test: (channel: 'comfy' | 'cloud') => request<{ ok: boolean; message: string; latency_ms: number; detail?: string }>('POST', '/api/models/test', { channel }),
+    preflight: (modelKey: string) =>
+      request<{ model_key: string; mode: 'real' | 'demo'; adapter: string | null; reason: string | null }>(
+        'GET',
+        `/api/models/preflight?model_key=${encodeURIComponent(modelKey)}`,
+      ),
   },
 
   diagnostics: {

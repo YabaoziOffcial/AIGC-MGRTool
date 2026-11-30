@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AppBootstrap, ExportRecord, Task } from '../../shared/types.ts';
 import { APP_NAME, APP_TAGLINE, APP_VERSION, MODELS, STYLES } from '../../shared/constants.ts';
+import { modelsWithStatus, patchModelConfig, publicModelConfig, resolveModelAdapter, testConnection } from '../model-config.ts';
 import { DATA_DIR, ensureDir, ensureProjectDirs, projectDir, SERVER_PORT } from '../config.ts';
 import {
   all,
@@ -80,7 +81,7 @@ export function registerSystemRoutes(): void {
       },
       projects: listProjects(),
       settings,
-      models: MODELS,
+      models: modelsWithStatus(),
       styles: STYLES,
       task_counts: taskCountsFor(null),
     };
@@ -127,6 +128,32 @@ export function registerSystemRoutes(): void {
     const projectId = url.searchParams.get('project_id');
     const removed = clearCompleted(projectId || null);
     return { removed };
+  });
+
+  /* ── 模型接入 ── */
+  getRoute('/api/models', () => ({ models: modelsWithStatus(), config: publicModelConfig() }));
+
+  postRoute('/api/models/config', ({ body }) => {
+    patchModelConfig((body ?? {}) as Record<string, never>);
+    return { models: modelsWithStatus(), config: publicModelConfig() };
+  });
+
+  postRoute('/api/models/test', async ({ body }) => {
+    const channel = (body as { channel?: string } | null)?.channel === 'cloud' ? 'cloud' : 'comfy';
+    return testConnection(channel);
+  });
+
+  getRoute('/api/models/preflight', ({ url }) => {
+    const modelKey = url.searchParams.get('model_key');
+    const model = MODELS.find((item) => item.key === modelKey) ?? null;
+    const adapter = resolveModelAdapter(modelKey);
+    return {
+      model_key: modelKey,
+      model_name: model?.name ?? null,
+      mode: adapter ? 'real' : 'demo',
+      adapter: adapter?.label ?? null,
+      reason: adapter ? null : '未配置可用通道，将使用内置演示引擎；配置见 设置 → 模型管理',
+    };
   });
 
   /* ── 设置 ── */

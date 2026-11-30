@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import sharp from 'sharp';
 import type { CameraSpec, GenMode, Task, TaskErrorCode, TaskStatus, TaskView, AspectRatio, TaskCounts } from '../shared/types.ts';
 import { MODELS, DEMO_MODEL, ASPECT_RATIOS } from '../shared/constants.ts';
 import { projectDir, toPosix, ensureProjectDirs } from './config.ts';
 import { all, db, get, getProjectRow, listProjectIds, readAppSettings, run } from './db.ts';
 import { publish } from './events.ts';
 import { renderScene } from './render.ts';
-import { mediaReady, pixelSize, rasterizeSvg, makeKenBurnsClip, probeVideo, extractFrame } from './media.ts';
+import { mediaReady, pixelSize, rasterizeSvg, makeKenBurnsClip, probeVideo, extractFrame, makeThumbnail } from './media.ts';
+import { AdapterError, resolveModelAdapter } from './model-config.ts';
+import type { ModelAdapter } from './model-adapters.ts';
 import { now, safeJson, uid, clamp } from './util.ts';
 
 export interface ShotParams {
@@ -415,6 +418,18 @@ function absProjectFile(projectId: string, relPath: string): string {
   return path.join(projectDir(projectId), relPath);
 }
 
+function writeProjectBuffer(projectId: string, relPath: string, data: Buffer): void {
+  ensureProjectDirs(projectId);
+  const abs = path.join(projectDir(projectId), relPath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, data);
+}
+
+async function rasterizeImageToPng(inputAbs: string, outAbs: string, width: number, height: number): Promise<void> {
+  fs.mkdirSync(path.dirname(outAbs), { recursive: true });
+  await sharp(inputAbs).resize(width, height, { fit: 'cover' }).png().toFile(outAbs);
+}
+
 function writeProjectFile(projectId: string, relPath: string, content: string): void {
   ensureProjectDirs(projectId);
   const abs = path.join(projectDir(projectId), relPath);
@@ -427,6 +442,198 @@ function studioStyle(projectId: string): string | null {
   return project?.style_preset ?? null;
 }
 
+async function finalizeWithAdapter(
+  projectId: string,
+  task: Task,
+  params: ShotParams & NodeParams,
+  adapter: ModelAdapter,
+): Promise<void> {
+  const database = db(projectId);
+  const model = modelOf(params.model_key);
+  const ratio = (params.ratio ?? '16:9') as AspectRatio;
+  const duration = params.duration_sec ?? 5;
+  const seed = params.seed ?? Math.floor(Math.random() * 900000) + 1000;
+  const size = pixelSize(ratio);
+  const kind: 'image' | 'video' = task.type === 'video_gen' ? 'video' : 'image';
+  const versionId = uid(task.target_type === 'shot' ? 'ver_' : 'nver_');
+  const baseDir = task.target_type === 'shot' ? `renders/shots/${task.target_id}` : `renders/canvas/${task.target_id}`;
+  const onStage = (stage: string, progress: number) => {
+    run(database, 'UPDATE task SET stage = ?, progress = ? WHERE id = ?', stage, Math.min(0.95, Math.max(0.05, progress)), task.id);
+    publish({ type: 'task', project_id: projectId, task_id: task.id });
+  };
+
+  try {
+    onStage('提交真实模型', 0.4);
+    const result = await adapter.generate(
+      {
+        kind,
+        prompt: params.prompt ?? '',
+        negativePrompt: params.negative_prompt,
+        width: size.w,
+        height: size.h,
+        ratio,
+        seed,
+        durationSec: duration,
+        firstFrame: null,
+      },
+      onStage,
+    );
+
+    const isVideo = /^(mp4|webm|mov|m4v)$/i.test(result.ext);
+    let fileRel: string;
+    let posterRel: string | null = null;
+    let thumbRel: string | null;
+    let finalKind: 'image' | 'video';
+
+    if (isVideo) {
+      fileRel = `${baseDir}/${versionId}.${result.ext}`;
+      writeProjectBuffer(projectId, fileRel, result.data);
+      finalKind = 'video';
+      const probe = await probeVideo(absProjectFile(projectId, fileRel));
+      const posterRelPath = `${baseDir}/${versionId}-poster.jpg`;
+      onStage('抽帧生成海报', 0.9);
+      const ok = await extractFrame(absProjectFile(projectId, fileRel), absProjectFile(projectId, posterRelPath), Math.min(0.2, Math.max(0.05, probe.duration / 2)), size.w);
+      posterRel = ok ? posterRelPath : null;
+      thumbRel = posterRel;
+    } else if (kind === 'video') {
+      const imageRel = `${baseDir}/${versionId}.${result.ext}`;
+      writeProjectBuffer(projectId, imageRel, result.data);
+      const posterPngRel = `${baseDir}/${versionId}-poster.png`;
+      if (mediaReady()) {
+        onStage('编码 mp4', 0.88);
+        try {
+          await rasterizeImageToPng(absProjectFile(projectId, imageRel), absProjectFile(projectId, posterPngRel), size.w, size.h);
+          const mp4Rel = `${baseDir}/${versionId}.mp4`;
+          await makeKenBurnsClip({
+            inputPng: absProjectFile(projectId, posterPngRel),
+            outMp4: absProjectFile(projectId, mp4Rel),
+            durationSec: duration,
+            width: size.w,
+            height: size.h,
+            camera: (params as ShotParams).camera ?? null,
+          });
+          fileRel = mp4Rel;
+          posterRel = posterPngRel;
+          thumbRel = posterPngRel;
+          finalKind = 'video';
+        } catch (err) {
+          console.warn('[adapter] 图片转动图失败，保留图片版本：', (err as Error).message.slice(0, 200));
+          fileRel = imageRel;
+          posterRel = imageRel;
+          thumbRel = imageRel;
+          finalKind = 'image';
+        }
+      } else {
+        fileRel = imageRel;
+        posterRel = imageRel;
+        thumbRel = imageRel;
+        finalKind = 'image';
+      }
+    } else {
+      fileRel = `${baseDir}/${versionId}.${result.ext}`;
+      writeProjectBuffer(projectId, fileRel, result.data);
+      posterRel = fileRel;
+      finalKind = 'image';
+      const thumbRelPath = `thumbs/${versionId}.jpg`;
+      try {
+        await makeThumbnail(absProjectFile(projectId, fileRel), absProjectFile(projectId, thumbRelPath));
+        thumbRel = thumbRelPath;
+      } catch {
+        thumbRel = fileRel;
+      }
+    }
+
+    const snapshot = {
+      ...params,
+      seed,
+      demo: false,
+      real: true,
+      frozen_at: now(),
+      adapter: result.meta,
+      refs_snapshot: params.refs ?? [],
+      media: { width: size.w, height: size.h, engine: adapter.label },
+    };
+    const cost = model.price_per_sec ? Number((model.price_per_sec * duration).toFixed(3)) : 0;
+    onStage('写入版本', 0.95);
+
+    if (task.target_type === 'shot') {
+      const shot = get<{ id: string; chapter_id: string }>(database, 'SELECT id, chapter_id FROM shot WHERE id = ?', task.target_id);
+      if (!shot) throw new Error('分镜已被删除');
+      run(
+        database,
+        `INSERT INTO shot_version (id, shot_id, video_path, poster_path, thumb_path, params_json, model_key, seed, duration_sec, cost_amount, is_favorite, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+        versionId,
+        shot.id,
+        fileRel,
+        posterRel,
+        thumbRel,
+        JSON.stringify(snapshot),
+        params.model_key,
+        seed,
+        duration,
+        cost,
+        now(),
+      );
+      run(
+        database,
+        "UPDATE shot SET status = 'generated', selected_version_id = ?, updated_at = ?, duration_sec = ?, aspect_ratio = ?, model_key = ?, prompt = ? WHERE id = ?",
+        versionId,
+        now(),
+        duration,
+        ratio,
+        params.model_key,
+        params.prompt ?? '',
+        shot.id,
+      );
+      publish({ type: 'shot', project_id: projectId, chapter_id: shot.chapter_id, shot_id: shot.id });
+    } else if (task.target_type === 'node') {
+      const node = get<{ id: string; canvas_id: string }>(database, 'SELECT id, canvas_id FROM node WHERE id = ?', task.target_id);
+      if (!node) throw new Error('节点已被删除');
+      database.exec('BEGIN');
+      try {
+        run(database, 'UPDATE node_version SET selected = 0 WHERE node_id = ?', node.id);
+        run(
+          database,
+          `INSERT INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, selected, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?)`,
+          versionId,
+          node.id,
+          finalKind,
+          fileRel,
+          thumbRel,
+          JSON.stringify(snapshot),
+          now(),
+        );
+        run(database, "UPDATE node SET status = 'done', updated_at = ? WHERE id = ?", now(), node.id);
+        const downstream = all<{ dst_id: string }>(database, 'SELECT dst_id FROM edge WHERE src_id = ?', node.id);
+        for (const { dst_id } of downstream) {
+          run(database, "UPDATE node SET status = 'stale', updated_at = ? WHERE id = ? AND status IN ('done','failed')", now(), dst_id);
+        }
+        database.exec('COMMIT');
+      } catch (err) {
+        database.exec('ROLLBACK');
+        throw err;
+      }
+      publish({ type: 'node', project_id: projectId, canvas_id: node.canvas_id, node_id: node.id });
+    }
+
+    run(
+      database,
+      "UPDATE task SET status = 'done', progress = 1, stage = '完成', error_code = NULL, error_msg = NULL, finished_at = ? WHERE id = ?",
+      now(),
+      task.id,
+    );
+    publish({ type: 'task', project_id: projectId, task_id: task.id });
+    publish({ type: 'toast', project_id: projectId, tone: 'ok', message: `${adapter.label} 生成完成，已写入真实产物` });
+    console.log(`[adapter] ${adapter.id} 完成 ${task.type} ${task.target_id} → ${fileRel} (${result.data.length} bytes)`);
+  } catch (err) {
+    const code = err instanceof AdapterError ? err.code : 'NETWORK';
+    console.error('[adapter] 真实模型生成失败', err);
+    failTask(projectId, task, code, `真实模型生成失败：${(err as Error).message}`);
+  }
+}
+
 async function finalizeTask(projectId: string, task: Task): Promise<void> {
   const database = db(projectId);
   const params = safeJson<ShotParams & NodeParams>(task.params_json, {} as ShotParams & NodeParams);
@@ -436,6 +643,13 @@ async function finalizeTask(projectId: string, task: Task): Promise<void> {
   if (params.force_error) {
     failTask(projectId, task, params.force_error, forceErrorMessage(params.force_error));
     return;
+  }
+  if (task.type === 'image_gen' || task.type === 'video_gen') {
+    const adapter = resolveModelAdapter(params.model_key);
+    if (adapter) {
+      await finalizeWithAdapter(projectId, task, params, adapter);
+      return;
+    }
   }
   const prompt = params.prompt || '';
   const failureMarker = /\[fail:(PARAM|MODERATION|NETWORK|QUOTA)\]/i.exec(prompt);

@@ -378,6 +378,23 @@ export interface AppSettings {
   last_project_id: string | null;
 }
 
+export interface PublicModelConfig {
+  comfy_url: string;
+  comfy_enabled: boolean;
+  comfy_workflow: string;
+  cloud_provider: 'ark' | 'openai';
+  cloud_base_url: string;
+  cloud_enabled: boolean;
+  cloud_image_model: string;
+  cloud_video_model: string;
+  cloud_api_key_set: boolean;
+}
+
+export interface ModelsResponse {
+  models: ModelSpec[];
+  config: PublicModelConfig;
+}
+
 export interface AppBootstrap {
   app: {
     name: string;
