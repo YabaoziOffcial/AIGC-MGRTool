@@ -109,6 +109,7 @@ export const api = {
     update: (shotId: string, input: Record<string, unknown>) => request<ShotWithVersions>('PATCH', `/api/shots/${shotId}`, input),
     remove: (shotId: string) => request<{ ok: boolean }>('DELETE', `/api/shots/${shotId}`),
     duplicate: (shotId: string) => request<ShotWithVersions>('POST', `/api/shots/${shotId}/duplicate`, {}),
+    restoreShot: (chapterId: string, payload: unknown) => request<ShotWithVersions>('POST', `/api/chapters/${chapterId}/shots/restore`, payload),
     reorder: (chapterId: string, shotIds: string[]) => request<ShotWithVersions[]>('POST', `/api/chapters/${chapterId}/reorder`, { shot_ids: shotIds }),
     renumber: (chapterId: string) => request<ShotWithVersions[]>('POST', `/api/chapters/${chapterId}/renumber`, {}),
     quote: (chapterId: string, shotIds?: string[]) => request<{ count: number; total_seconds: number; eta_sec: number; cost: number; gpu_sec: number; skipped: number }>('POST', `/api/chapters/${chapterId}/quote`, { shot_ids: shotIds }),
@@ -174,6 +175,7 @@ export const api = {
     updateNode: (nodeId: string, input: Record<string, unknown>) => request<CanvasNode>('PATCH', `/api/nodes/${nodeId}`, input),
     deleteNode: (nodeId: string) => request<{ ok: boolean }>('DELETE', `/api/nodes/${nodeId}`),
     duplicateNode: (nodeId: string) => request<CanvasNode>('POST', `/api/nodes/${nodeId}/duplicate`, {}),
+    restoreNode: (canvasId: string, payload: unknown) => request<CanvasNode>('POST', `/api/canvases/${canvasId}/nodes/restore`, payload),
     connect: (canvasId: string, srcId: string, dstId: string, dstPort: string) =>
       request<{ edge: { id: string }; replaced: number }>('POST', `/api/canvases/${canvasId}/edges`, { src_id: srcId, dst_id: dstId, dst_port: dstPort }),
     disconnect: (edgeId: string) => request<{ ok: boolean }>('DELETE', `/api/edges/${edgeId}`),

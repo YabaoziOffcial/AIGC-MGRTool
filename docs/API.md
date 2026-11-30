@@ -73,7 +73,8 @@ type BusEvent =
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/chapters/:chapterId/shots` | `ShotWithVersions[]`（版本、引用资产、首尾帧、进行中任务） |
-| POST | `/api/chapters/:chapterId/shots` | 新建分镜（追加到末尾） |
+
+| POST | /api/chapters/:chapterId/shots/restore | 按快照恢复分镜（含版本 / 资产引用），撤销删除用 |
 | PATCH | `/api/shots/:shotId` | 更新场景/台词/提示词/模式/时长/比例/模型/首尾帧/状态；支持 `ref_ids` |
 | DELETE | `/api/shots/:shotId` | 删除分镜与渲染目录 |
 | POST | `/api/shots/:shotId/duplicate` | 复制分镜（版本不复制） |
@@ -166,7 +167,8 @@ await fetch(`/api/projects/${pid}/assets/upload?name=${encodeURIComponent(file.n
 | PATCH | `/api/canvases/:canvasId/nodes` | 批量落库位置：`{nodes:[{id,x,y}]}` |
 | PATCH | `/api/nodes/:nodeId` | 标题 / 数据 / 位置 / 锁定 / 分组 |
 | DELETE | `/api/nodes/:nodeId` | 删除节点（级联连线） |
-| POST | `/api/nodes/:nodeId/duplicate` | 复制节点（共享版本文件指针） |
+
+| POST | /api/canvases/:canvasId/nodes/restore | 按快照恢复节点（含版本 / 连线），撤销删除用 |
 | POST | `/api/canvases/:canvasId/edges` | 连线：`{src_id, dst_id, dst_port}`；校验类型、去重同端口、阻止成环 |
 | DELETE | `/api/edges/:edgeId` | 断开连线 |
 | POST | `/api/nodes/:nodeId/generate` | 生成节点产物 |

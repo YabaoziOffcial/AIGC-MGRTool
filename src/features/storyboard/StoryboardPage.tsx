@@ -14,6 +14,8 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Undo2,
+  Redo2,
   Video,
   Zap,
 } from 'lucide-react';
@@ -23,6 +25,7 @@ import { api } from '../../lib/api.ts';
 import { classNames, fileUrl, formatRelative, percent } from '../../lib/format.ts';
 import { navigate, projectPath } from '../../lib/router.ts';
 import { useApp } from '../../lib/store.ts';
+import { useHistory } from '../../lib/history.ts';
 import { Badge, Empty, Modal, Progress, SearchInput, Segmented, useConfirm } from '../../components/ui.tsx';
 import { BoardView } from './BoardView.tsx';
 import { GenerateDialog } from './GenerateDialog.tsx';
@@ -74,6 +77,34 @@ export function StoryboardPage({
   const [compareShotId, setCompareShotId] = useState<string | null>(null);
   const [framePicker, setFramePicker] = useState<'first' | 'last' | null>(null);
   const [busy, setBusy] = useState(false);
+  const history = useHistory(50);
+
+  useEffect(() => {
+    history.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapter?.id]);
+
+  const doUndo = async () => {
+    try {
+      const label = await history.undo();
+      if (label) toast(`已撤销：${label}`, 'ok');
+      await load();
+      refreshChapters();
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const doRedo = async () => {
+    try {
+      const label = await history.redo();
+      if (label) toast(`已重做：${label}`, 'ok');
+      await load();
+      refreshChapters();
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
   const draggingId = useRef<string | null>(null);
   const pendingDeepLink = useRef<string | null>(query.get('shot'));
 
@@ -163,14 +194,30 @@ export function StoryboardPage({
     }).slice(0, 10);
   }, [tasks, chapter?.id, liveTasks]);
 
-  const patchShot = useCallback(async (id: string, patch: Record<string, unknown>) => {
+  const applyShotPatch = async (id: string, patch: Record<string, unknown>) => {
+    const updated = await api.shots.update(id, patch);
+    setShots((prev) => prev?.map((s) => (s.id === id ? { ...updated } : s)) ?? null);
+    return updated;
+  };
+
+  const patchShot = async (id: string, patch: Record<string, unknown>) => {
+    const current = shots?.find((s) => s.id === id);
+    const keys = Object.keys(patch).filter((key) => key !== 'ref_ids');
     try {
-      const updated = await api.shots.update(id, patch);
-      setShots((prev) => prev?.map((s) => (s.id === id ? { ...updated } : s)) ?? null);
+      await applyShotPatch(id, patch);
+      if (current && keys.length) {
+        const before: Record<string, unknown> = {};
+        for (const key of keys) before[key] = (current as unknown as Record<string, unknown>)[key] ?? null;
+        history.push({
+          label: '编辑分镜',
+          undo: () => applyShotPatch(id, before),
+          redo: () => applyShotPatch(id, patch),
+        });
+      }
     } catch (err) {
       toast((err as Error).message, 'err');
     }
-  }, [toast]);
+  };
 
   const changeView = (next: ViewKind) => {
     setView(next);
@@ -217,6 +264,14 @@ export function StoryboardPage({
       await load();
       refreshChapters();
       setCurrentId(created.id);
+      history.push({
+        label: '复制分镜',
+        undo: () => api.shots.remove(created.id),
+        redo: async () => {
+          const again = await api.shots.duplicate(shot.id);
+          setCurrentId(again.id);
+        },
+      });
       toast('已复制分镜', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -226,11 +281,12 @@ export function StoryboardPage({
   const removeShot = async (shot: ShotWithVersions) => {
     const ok = await confirm({
       title: `删除分镜 #${String(shot.no).padStart(2, '0')}？`,
-      message: `该分镜的 ${shot.versions.length} 个版本文件会一并移除；如需保留请先「加入资产库」。`,
+      message: `该分镜的 ${shot.versions.length} 个版本会从列表移除，但文件保留；删除后可按 ⌘Z 恢复。`,
       confirmText: '删除',
       danger: true,
     });
     if (!ok) return;
+    const snapshot = shots?.find((s) => s.id === shot.id) ?? shot;
     try {
       await api.shots.remove(shot.id);
       setSelectedIds((prev) => {
@@ -240,7 +296,21 @@ export function StoryboardPage({
       });
       await load();
       refreshChapters();
-      toast('分镜已删除', 'ok');
+      if (chapter) {
+        history.push({
+          label: `删除分镜 #${String(shot.no).padStart(2, '0')}`,
+          undo: async () => {
+            await api.shots.restoreShot(chapter.id, {
+              shot: snapshot,
+              versions: snapshot.versions ?? [],
+              refs: (snapshot.refs ?? []).map((ref) => ({ asset_id: ref.id, role: ref.role })),
+            });
+            setCurrentId(snapshot.id);
+          },
+          redo: () => api.shots.remove(snapshot.id),
+        });
+      }
+      toast('分镜已删除，可用 ⌘Z 撤销', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
     }
@@ -250,18 +320,36 @@ export function StoryboardPage({
     if (!selectedIds.size) return;
     const ok = await confirm({
       title: `删除选中的 ${selectedIds.size} 条分镜？`,
-      message: '删除后版本文件一并移除，不可撤销。',
+      message: '可从列表移除，版本文件保留；删除后可按 ⌘Z 一次性恢复。',
       confirmText: '批量删除',
       danger: true,
     });
     if (!ok) return;
+    const snapshots = (shots ?? []).filter((s) => selectedIds.has(s.id));
     setBusy(true);
     try {
       for (const id of selectedIds) await api.shots.remove(id);
       setSelectedIds(new Set());
       await load();
       refreshChapters();
-      toast('批量删除完成', 'ok');
+      if (chapter && snapshots.length) {
+        history.push({
+          label: `批量删除 ${snapshots.length} 条分镜`,
+          undo: async () => {
+            for (const snapshot of snapshots) {
+              await api.shots.restoreShot(chapter.id, {
+                shot: snapshot,
+                versions: snapshot.versions ?? [],
+                refs: (snapshot.refs ?? []).map((ref) => ({ asset_id: ref.id, role: ref.role })),
+              });
+            }
+          },
+          redo: async () => {
+            for (const snapshot of snapshots) await api.shots.remove(snapshot.id);
+          },
+        });
+      }
+      toast('批量删除完成，可用 ⌘Z 撤销', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
     } finally {
@@ -269,11 +357,24 @@ export function StoryboardPage({
     }
   };
 
+  const applyReorder = async (ids: string[]) => {
+    if (!chapter) return null;
+    const next = await api.shots.reorder(chapter.id, ids);
+    setShots(next);
+    return next;
+  };
+
   const reorder = async (ids: string[]) => {
     if (!chapter) return;
+    const before = (shots ?? []).map((s) => s.id);
+    if (before.join(',') === ids.join(',')) return;
     try {
-      const next = await api.shots.reorder(chapter.id, ids);
-      setShots(next);
+      await applyReorder(ids);
+      history.push({
+        label: '调整分镜顺序',
+        undo: () => applyReorder(before),
+        redo: () => applyReorder(ids),
+      });
       toast('顺序已更新', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -321,16 +422,38 @@ export function StoryboardPage({
       await load();
       refreshChapters();
       setCurrentId(created.id);
+      history.push({
+        label: '新建分镜',
+        undo: () => api.shots.remove(created.id),
+        redo: async () => {
+          const again = await api.shots.create(chapter.id, { prompt: '' });
+          setCurrentId(again.id);
+        },
+      });
       toast('已新建一条空分镜', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
     }
   };
 
+  const applyVersionSelect = async (shotId: string, versionId: string) => {
+    const updated = await api.shots.updateVersion(shotId, versionId, { select: true });
+    setShots((prev) => prev?.map((s) => (s.id === shotId ? { ...updated } : s)) ?? null);
+    return updated;
+  };
+
   const selectVersion = async (shotId: string, versionId: string) => {
+    const current = shots?.find((s) => s.id === shotId);
+    const beforeId = current?.selected_version_id ?? null;
     try {
-      const updated = await api.shots.updateVersion(shotId, versionId, { select: true });
-      setShots((prev) => prev?.map((s) => (s.id === shotId ? { ...updated } : s)) ?? null);
+      await applyVersionSelect(shotId, versionId);
+      if (beforeId && beforeId !== versionId) {
+        history.push({
+          label: '切换当前版本',
+          undo: () => applyVersionSelect(shotId, beforeId),
+          redo: () => applyVersionSelect(shotId, versionId),
+        });
+      }
       toast('已切换当前版本', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -341,6 +464,11 @@ export function StoryboardPage({
     try {
       const updated = await api.shots.updateVersion(shotId, versionId, { is_favorite: favorite });
       setShots((prev) => prev?.map((s) => (s.id === shotId ? { ...updated } : s)) ?? null);
+      history.push({
+        label: favorite ? '收藏版本' : '取消收藏',
+        undo: () => api.shots.updateVersion(shotId, versionId, { is_favorite: !favorite }),
+        redo: () => api.shots.updateVersion(shotId, versionId, { is_favorite: favorite }),
+      });
     } catch (err) {
       toast((err as Error).message, 'err');
     }
@@ -394,6 +522,13 @@ export function StoryboardPage({
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return;
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) void doRedo();
+        else void doUndo();
+        return;
+      }
       if (!mergedShots?.length) return;
       const index = mergedShots.findIndex((s) => s.id === currentId);
       const move = (delta: number) => {
@@ -643,6 +778,12 @@ export function StoryboardPage({
           )}
         </div>
         <div className="spacer" />
+        <button className="icon-btn" disabled={!history.canUndo} title={history.undoLabel ? `撤销：${history.undoLabel}（⌘Z）` : '撤销（⌘Z）'} onClick={() => void doUndo()}>
+          <Undo2 size={15} />
+        </button>
+        <button className="icon-btn" disabled={!history.canRedo} title={history.redoLabel ? `重做：${history.redoLabel}（⌘⇧Z）` : '重做（⌘⇧Z）'} onClick={() => void doRedo()}>
+          <Redo2 size={15} />
+        </button>
         <button className="btn sm ghost" onClick={() => setSelectedIds(new Set((mergedShots ?? []).filter((s) => s.status === 'failed').map((s) => s.id)))}>
           选中失败
         </button>
@@ -670,7 +811,7 @@ export function StoryboardPage({
         >
           <Zap size={13} /> {selectedCount ? `生成选中 ${selectedCount} 条` : '一键生视频'}
         </button>
-        <span className="dim sb-hint">J/K 切换 · ⌘↵ 生成 · D 复制 · Del 删除</span>
+        <span className="dim sb-hint">J/K 切换 · ⌘↵ 生成 · D 复制 · Del 删除 · ⌘Z 撤销</span>
       </div>
 
       <GenerateDialog

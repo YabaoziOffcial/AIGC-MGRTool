@@ -346,6 +346,77 @@ export function registerCanvasRoutes(): void {
     return { ok: true };
   });
 
+  postRoute('/api/canvases/:canvasId/nodes/restore', ({ params, body }) => {
+    const { projectId, canvas } = findCanvas(params.canvasId);
+    const input = (body ?? {}) as {
+      node?: Partial<CanvasNode>;
+      versions?: Partial<NodeVersion>[];
+      edges?: { src_id: string; dst_id: string; src_port?: string; dst_port: string }[];
+    };
+    const draft = input.node;
+    if (!draft?.id || !draft.type) throw badRequest('缺少节点快照', 'node');
+    const database = db(projectId);
+    const existing = get<CanvasNode>(database, 'SELECT * FROM node WHERE id = ?', draft.id);
+    if (!existing) {
+      run(
+        database,
+        `INSERT INTO node (id, canvas_id, type, x, y, w, h, z, title, data_json, status, group_id, locked, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        draft.id,
+        canvas.id,
+        draft.type,
+        Number(draft.x ?? 0),
+        Number(draft.y ?? 0),
+        draft.w ?? null,
+        draft.h ?? null,
+        Number(draft.z ?? 1),
+        draft.title ?? null,
+        draft.data_json ?? '{}',
+        draft.status ?? 'idle',
+        draft.group_id ?? null,
+        draft.locked ? 1 : 0,
+        Number(draft.created_at ?? now()),
+        now(),
+      );
+    }
+    for (const version of input.versions ?? []) {
+      if (!version.id || !version.file_path) continue;
+      run(
+        database,
+        `INSERT OR IGNORE INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, selected, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        version.id,
+        draft.id,
+        version.kind ?? 'image',
+        version.file_path,
+        version.thumb_path ?? version.file_path,
+        version.params_json ?? null,
+        version.asset_id ?? null,
+        version.selected ?? 0,
+        Number(version.created_at ?? now()),
+      );
+    }
+    for (const edge of input.edges ?? []) {
+      const src = get<{ id: string }>(database, 'SELECT id FROM node WHERE id = ?', edge.src_id);
+      const dst = get<{ id: string }>(database, 'SELECT id FROM node WHERE id = ?', edge.dst_id);
+      if (!src || !dst) continue;
+      run(
+        database,
+        'INSERT INTO edge (id, canvas_id, src_id, src_port, dst_id, dst_port, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        uid('edg_'),
+        canvas.id,
+        edge.src_id,
+        edge.src_port ?? 'out',
+        edge.dst_id,
+        edge.dst_port,
+        now(),
+      );
+    }
+    run(database, 'UPDATE canvas SET updated_at = ? WHERE id = ?', now(), canvas.id);
+    const node = get<CanvasNode>(database, 'SELECT * FROM node WHERE id = ?', draft.id) as CanvasNode;
+    return nodeView(projectId, node);
+  });
+
   postRoute('/api/nodes/:nodeId/duplicate', ({ params }) => {
     const { projectId, canvas, node } = findNode(params.nodeId);
     const database = db(projectId);

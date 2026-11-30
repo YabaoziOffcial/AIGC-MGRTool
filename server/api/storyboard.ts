@@ -201,13 +201,93 @@ export function registerStoryboardRoutes(): void {
 
   delRoute('/api/shots/:shotId', ({ params }) => {
     const { projectId, shot } = findShot(params.shotId);
+    // 保留 renders 文件：撤销删除时可以按原版本快照恢复（废纸篓式）
     run(db(projectId), 'DELETE FROM shot WHERE id = ?', shot.id);
-    try {
-      fs.rmSync(path.join(projectDir(projectId), 'renders/shots', shot.id), { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
+    updateProjectJson(projectId);
     return { ok: true };
+  });
+
+  postRoute('/api/chapters/:chapterId/shots/restore', ({ params, body }) => {
+    const { projectId, chapter } = findChapter(params.chapterId);
+    const input = (body ?? {}) as {
+      shot?: Partial<Shot>;
+      versions?: Partial<ShotVersion>[];
+      refs?: { asset_id: string; role: string }[];
+    };
+    const draft = input.shot;
+    if (!draft?.id) throw badRequest('缺少分镜快照', 'shot');
+    const database = db(projectId);
+    const existing = get<Shot>(database, 'SELECT * FROM shot WHERE id = ?', draft.id);
+    if (existing) return shotWithVersions(projectId, existing);
+
+    const max = get<{ no: number; order: number }>(
+      database,
+      'SELECT COALESCE(MAX(no),0) AS no, COALESCE(MAX(order_index),-1) AS "order" FROM shot WHERE chapter_id = ?',
+      chapter.id,
+    );
+    let no = Number(draft.no ?? Number(max?.no ?? 0) + 1);
+    const order = Number(draft.order_index ?? Number(max?.order ?? -1) + 1);
+    const insert = (shotNo: number) => {
+      run(
+        database,
+        `INSERT INTO shot (id, chapter_id, no, scene_name, dialogue, prompt, negative_prompt, gen_mode, duration_sec, aspect_ratio, model_key,
+          camera_json, first_frame_asset_id, last_frame_asset_id, selected_version_id, status, order_index, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        draft.id,
+        chapter.id,
+        shotNo,
+        draft.scene_name ?? null,
+        draft.dialogue ?? null,
+        draft.prompt ?? '',
+        draft.negative_prompt ?? null,
+        draft.gen_mode ?? 'first_frame',
+        draft.duration_sec ?? 5,
+        draft.aspect_ratio ?? '16:9',
+        draft.model_key ?? null,
+        draft.camera_json ?? null,
+        draft.first_frame_asset_id ?? null,
+        draft.last_frame_asset_id ?? null,
+        draft.selected_version_id ?? null,
+        draft.status ?? 'draft',
+        order,
+        Number(draft.created_at ?? now()),
+        now(),
+      );
+    };
+    try {
+      insert(no);
+    } catch {
+      no = Number(max?.no ?? 0) + 1;
+      insert(no);
+    }
+    for (const version of input.versions ?? []) {
+      if (!version.id) continue;
+      run(
+        database,
+        `INSERT OR IGNORE INTO shot_version (id, shot_id, video_path, poster_path, thumb_path, params_json, model_key, seed, duration_sec, cost_amount, is_favorite, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        version.id,
+        draft.id,
+        version.video_path ?? null,
+        version.poster_path ?? null,
+        version.thumb_path ?? null,
+        version.params_json ?? '{}',
+        version.model_key ?? null,
+        version.seed ?? null,
+        version.duration_sec ?? null,
+        version.cost_amount ?? 0,
+        version.is_favorite ?? 0,
+        Number(version.created_at ?? now()),
+      );
+    }
+    for (const ref of input.refs ?? []) {
+      const asset = get<{ id: string }>(database, 'SELECT id FROM asset WHERE id = ?', ref.asset_id);
+      if (!asset) continue;
+      run(database, 'INSERT OR IGNORE INTO shot_asset_ref (shot_id, asset_id, role) VALUES (?, ?, ?)', draft.id, ref.asset_id, ref.role);
+    }
+    updateProjectJson(projectId);
+    const shot = get<Shot>(database, 'SELECT * FROM shot WHERE id = ?', draft.id) as Shot;
+    return shotWithVersions(projectId, shot);
   });
 
   postRoute('/api/shots/:shotId/duplicate', ({ params }) => {

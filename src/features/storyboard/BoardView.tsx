@@ -70,6 +70,13 @@ export function BoardView({
     setPickerOpen(false);
   }, [shot?.id]);
 
+  // 撤销 / 外部更新时把服务端最新值同步回本地编辑器
+  useEffect(() => {
+    if (!shot || dirty) return;
+    setPrompt(shot.prompt);
+    setNegative(shot.negative_prompt ?? '');
+  }, [shot?.prompt, shot?.negative_prompt, dirty]);
+
   useEffect(() => {
     if (!pickerOpen) return;
     const onDown = (e: MouseEvent) => {

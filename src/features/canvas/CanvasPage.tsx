@@ -17,6 +17,8 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Undo2,
+  Redo2,
   Wand2,
   X,
   Zap,
@@ -34,6 +36,7 @@ import type {
 import { ASPECT_RATIOS, CAMERA_MOVES, GEN_MODES, MODELS, NODE_TYPES, SHOT_STATUS_META } from '../../../shared/constants.ts';
 import { api } from '../../lib/api.ts';
 import { useAsync } from '../../lib/hooks.ts';
+import { useHistory } from '../../lib/history.ts';
 import { classNames, fileUrl, formatRelative, randomRequestId } from '../../lib/format.ts';
 import { navigate, projectPath } from '../../lib/router.ts';
 import { useApp } from '../../lib/store.ts';
@@ -76,9 +79,17 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const [renameOpen, setRenameOpen] = useState(false);
   const [newCanvasOpen, setNewCanvasOpen] = useState(false);
   const [savingState, setSavingState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const history = useHistory(50);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clipboard = useRef<{ type: NodeType; title: string; data: Record<string, unknown>; w: number | null; h: number | null }[]>([]);
+  const nudgeRef = useRef<{
+    ids: string[];
+    base: { id: string; x: number; y: number }[];
+    dx: number;
+    dy: number;
+    timer: ReturnType<typeof setTimeout> | null;
+  } | null>(null);
   const canvasList = canvases.data ?? [];
   const activeCanvas = canvasList.find((c) => c.id === canvasId) ?? null;
 
@@ -137,6 +148,29 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
     setTimeout(() => setSavingState('idle'), 1400);
   };
 
+  useEffect(() => {
+    history.reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canvasId]);
+
+  const doUndo = async () => {
+    try {
+      const label = await history.undo();
+      if (label) toast(`已撤销：${label}`, 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const doRedo = async () => {
+    try {
+      const label = await history.redo();
+      if (label) toast(`已重做：${label}`, 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
   const persistViewport = (next: Viewport) => {
     setViewport(next);
     if (!canvasId) return;
@@ -151,7 +185,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   };
 
   /* ── 拖拽落点 ── */
-  const moveNodes = async (updates: { id: string; x: number; y: number }[]) => {
+  const applyMoves = async (updates: { id: string; x: number; y: number }[]) => {
     setNodes((prev) => prev.map((n) => { const u = updates.find((item) => item.id === n.id); return u ? { ...n, x: u.x, y: u.y } : n; }));
     if (!canvasId) return;
     setSavingState('saving');
@@ -160,7 +194,23 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
       markSaved();
     } catch (err) {
       toast((err as Error).message, 'err');
+      throw err;
     }
+  };
+
+  const moveNodes = async (updates: { id: string; x: number; y: number }[]) => {
+    if (!canvasId || !updates.length) return;
+    const before = nodes
+      .filter((n) => updates.some((u) => u.id === n.id))
+      .map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    if (!before.length) return;
+    const after = updates.map((u) => ({ id: u.id, x: Math.round(u.x), y: Math.round(u.y) }));
+    await applyMoves(after);
+    history.push({
+      label: '移动节点',
+      undo: () => applyMoves(before),
+      redo: () => applyMoves(after),
+    });
   };
 
   const createNode = async (type: NodeType, x: number, y: number, data: Record<string, unknown> = {}) => {
@@ -179,6 +229,31 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
       setNodes((prev) => [...prev, node]);
       setSelected(new Set([node.id]));
       setPicker(null);
+      history.push({
+        label: `新建「${meta.name}」`,
+        undo: async () => {
+          await api.canvases.deleteNode(node.id);
+          setNodes((prev) => prev.filter((n) => n.id !== node.id));
+          setSelected((prev) => {
+            const next = new Set(prev);
+            next.delete(node.id);
+            return next;
+          });
+        },
+        redo: async () => {
+          const created = await api.canvases.createNode(canvasId, {
+            type,
+            x: Math.round(x),
+            y: Math.round(y),
+            w: meta.w,
+            h: meta.h,
+            title: meta.name,
+            data_json: data,
+          });
+          setNodes((prev) => [...prev, created]);
+          setSelected(new Set([created.id]));
+        },
+      });
       toast(`已新建「${meta.name}」节点`, 'ok');
       return node;
     } catch (err) {
@@ -204,6 +279,8 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
       danger: true,
     });
     if (!ok) return;
+    const snapshot = nodes.find((n) => n.id === node.id) ?? node;
+    const incident = edges.filter((e) => e.src_id === node.id || e.dst_id === node.id);
     try {
       await api.canvases.deleteNode(node.id);
       setNodes((prev) => prev.filter((n) => n.id !== node.id));
@@ -214,7 +291,25 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         return next;
       });
       if (drawerId === node.id) setDrawerId(null);
-      toast('节点已删除', 'ok');
+      if (canvasId) {
+        history.push({
+          label: `删除「${node.title ?? '节点'}」`,
+          undo: async () => {
+            await api.canvases.restoreNode(canvasId, {
+              node: snapshot,
+              versions: snapshot.versions ?? [],
+              edges: incident.map((e) => ({ src_id: e.src_id, dst_id: e.dst_id, src_port: e.src_port, dst_port: e.dst_port })),
+            });
+            refresh();
+          },
+          redo: async () => {
+            await api.canvases.deleteNode(node.id);
+            setNodes((prev) => prev.filter((n) => n.id !== node.id));
+            setEdges((prev) => prev.filter((e) => e.src_id !== node.id && e.dst_id !== node.id));
+          },
+        });
+      }
+      toast('节点已删除，可用 ⌘Z 撤销', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
     }
@@ -225,6 +320,18 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
       const copy = await api.canvases.duplicateNode(node.id);
       setNodes((prev) => [...prev, copy]);
       setSelected(new Set([copy.id]));
+      history.push({
+        label: '复制节点',
+        undo: async () => {
+          await api.canvases.deleteNode(copy.id);
+          setNodes((prev) => prev.filter((n) => n.id !== copy.id));
+        },
+        redo: async () => {
+          const again = await api.canvases.duplicateNode(node.id);
+          setNodes((prev) => [...prev, again]);
+          setSelected(new Set([again.id]));
+        },
+      });
       toast('已复制节点', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -246,8 +353,21 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
       return 'prompt';
     })();
     try {
-      await api.canvases.connect(canvasId, srcId, dstId, port);
+      const result = await api.canvases.connect(canvasId, srcId, dstId, port);
+      let activeEdgeId = result.edge.id;
       refresh();
+      history.push({
+        label: '连接节点',
+        undo: async () => {
+          await api.canvases.disconnect(activeEdgeId);
+          refresh();
+        },
+        redo: async () => {
+          const again = await api.canvases.connect(canvasId, srcId, dstId, port);
+          activeEdgeId = again.edge.id;
+          refresh();
+        },
+      });
       toast(port === 'prompt' ? '已连接为提示词输入' : port === 'first_frame' ? '已设为首帧' : '已连接', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -255,9 +375,26 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   };
 
   const deleteEdge = async (edgeId: string) => {
+    if (!canvasId) return;
+    const edge = edges.find((e) => e.id === edgeId);
     try {
       await api.canvases.disconnect(edgeId);
       setEdges((prev) => prev.filter((e) => e.id !== edgeId));
+      if (edge) {
+        let activeEdgeId = edgeId;
+        history.push({
+          label: '断开连线',
+          undo: async () => {
+            const again = await api.canvases.connect(canvasId, edge.src_id, edge.dst_id, edge.dst_port);
+            activeEdgeId = again.edge.id;
+            refresh();
+          },
+          redo: async () => {
+            await api.canvases.disconnect(activeEdgeId);
+            refresh();
+          },
+        });
+      }
       toast('连线已断开', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -288,20 +425,35 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
     }
   };
 
-  const updateNode = useCallback(
-    async (nodeId: string, patch: Record<string, unknown>) => {
-      try {
-        const updated = await api.canvases.updateNode(nodeId, patch);
-        setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
-        markSaved();
-        return updated;
-      } catch (err) {
-        toast((err as Error).message, 'err');
-        return null;
+  const applyNodePatch = async (nodeId: string, patch: Record<string, unknown>) => {
+    const updated = await api.canvases.updateNode(nodeId, patch);
+    setNodes((prev) => prev.map((n) => (n.id === nodeId ? updated : n)));
+    markSaved();
+    return updated;
+  };
+
+  const updateNode = async (nodeId: string, patch: Record<string, unknown>, record = true) => {
+    const current = nodes.find((n) => n.id === nodeId);
+    const before: Record<string, unknown> = {};
+    for (const key of Object.keys(patch)) {
+      if (key === 'ref_ids') continue;
+      before[key] = current ? (current as unknown as Record<string, unknown>)[key] : null;
+    }
+    try {
+      const updated = await applyNodePatch(nodeId, patch);
+      if (record && Object.keys(before).length && current) {
+        history.push({
+          label: '编辑节点',
+          undo: () => applyNodePatch(nodeId, before),
+          redo: () => applyNodePatch(nodeId, patch),
+        });
       }
-    },
-    [toast],
-  );
+      return updated;
+    } catch (err) {
+      toast((err as Error).message, 'err');
+      return null;
+    }
+  };
 
   const updateNodeData = async (node: CanvasNode, patch: Record<string, unknown>) => {
     const next = { ...readData(node.data_json), ...patch };
@@ -309,9 +461,23 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   };
 
   const selectVersion = async (node: CanvasNode, versionId: string) => {
+    const beforeId = node.selected_version?.id ?? node.versions?.find((v) => v.selected === 1)?.id ?? null;
     try {
       const updated = await api.canvases.selectVersion(node.id, versionId);
       setNodes((prev) => prev.map((n) => (n.id === node.id ? updated : n)));
+      if (beforeId && beforeId !== versionId) {
+        history.push({
+          label: '切换节点版本',
+          undo: async () => {
+            const prev = await api.canvases.selectVersion(node.id, beforeId);
+            setNodes((items) => items.map((n) => (n.id === node.id ? prev : n)));
+          },
+          redo: async () => {
+            const next = await api.canvases.selectVersion(node.id, versionId);
+            setNodes((items) => items.map((n) => (n.id === node.id ? next : n)));
+          },
+        });
+      }
       toast('已切换当前版本', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
@@ -413,12 +579,46 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
     });
   };
 
+  const nudgeSelected = (dx: number, dy: number) => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    if (!nudgeRef.current || nudgeRef.current.ids.join(',') !== ids.join(',')) {
+      const base = mergedNodes.filter((n) => selected.has(n.id)).map((n) => ({ id: n.id, x: n.x, y: n.y }));
+      nudgeRef.current = { ids, base, dx: 0, dy: 0, timer: null };
+    }
+    const n = nudgeRef.current;
+    n.dx += dx;
+    n.dy += dy;
+    setNodes((prev) =>
+      prev.map((node) => {
+        const base = n.base.find((b) => b.id === node.id);
+        return base ? { ...node, x: base.x + n.dx, y: base.y + n.dy } : node;
+      }),
+    );
+    if (n.timer) clearTimeout(n.timer);
+    n.timer = setTimeout(() => {
+      const before = n.base;
+      const after = n.base.map((b) => ({ id: b.id, x: b.x + n.dx, y: b.y + n.dy }));
+      nudgeRef.current = null;
+      if (before.every((b, i) => b.x === after[i].x && b.y === after[i].y)) return;
+      void applyMoves(after)
+        .then(() => history.push({ label: '移动节点', undo: () => applyMoves(before), redo: () => applyMoves(after) }))
+        .catch(() => undefined);
+    }, 450);
+  };
+
   /* 画布键盘操作 */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return;
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) void doRedo();
+        else void doUndo();
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         setSelected(new Set(mergedNodes.map((n) => n.id)));
@@ -436,6 +636,15 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         if (selectedNodes.length) {
           e.preventDefault();
           void (async () => {
+            const snapshots = selectedNodes.map((node) => ({ node, versions: node.versions ?? [] }));
+            const seen = new Set<string>();
+            const edgeSnapshots = edges
+              .filter((ed) => selected.has(ed.src_id) || selected.has(ed.dst_id))
+              .filter((ed) => {
+                if (seen.has(ed.id)) return false;
+                seen.add(ed.id);
+                return true;
+              });
             for (const node of selectedNodes) {
               try {
                 await api.canvases.deleteNode(node.id);
@@ -446,7 +655,35 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
             setNodes((prev) => prev.filter((n) => !selected.has(n.id)));
             setEdges((prev) => prev.filter((ed) => !selected.has(ed.src_id) && !selected.has(ed.dst_id)));
             setSelected(new Set());
-            toast('已删除选中节点', 'ok');
+            if (canvasId) {
+              history.push({
+                label: `删除 ${snapshots.length} 个节点`,
+                undo: async () => {
+                  for (const item of snapshots) {
+                    await api.canvases.restoreNode(canvasId, { node: item.node, versions: item.versions, edges: [] });
+                  }
+                  if (snapshots[0]) {
+                    await api.canvases.restoreNode(canvasId, {
+                      node: snapshots[0].node,
+                      versions: [],
+                      edges: edgeSnapshots.map((ed) => ({ src_id: ed.src_id, dst_id: ed.dst_id, src_port: ed.src_port, dst_port: ed.dst_port })),
+                    });
+                  }
+                  refresh();
+                },
+                redo: async () => {
+                  for (const item of snapshots) {
+                    try {
+                      await api.canvases.deleteNode(item.node.id);
+                    } catch {
+                      /* continue */
+                    }
+                  }
+                  refresh();
+                },
+              });
+            }
+            toast('已删除选中节点，可用 ⌘Z 撤销', 'ok');
           })();
         }
       } else if (mod && e.key.toLowerCase() === 'c') {
@@ -467,7 +704,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
         const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
-        setNodes((prev) => prev.map((n) => (selected.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n)));
+        nudgeSelected(dx, dy);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -530,6 +767,12 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         <span className="cv-save dim">
           {savingState === 'saving' ? <><Loader2 size={12} className="spin" /> 保存中…</> : savingState === 'saved' ? <><Save size={12} /> 已保存</> : <><Save size={12} /> 自动保存</>}
         </span>
+        <button className="icon-btn" disabled={!history.canUndo} title={history.undoLabel ? `撤销：${history.undoLabel}（⌘Z）` : '撤销（⌘Z）'} onClick={() => void doUndo()}>
+          <Undo2 size={15} />
+        </button>
+        <button className="icon-btn" disabled={!history.canRedo} title={history.redoLabel ? `重做：${history.redoLabel}（⌘⇧Z）` : '重做（⌘⇧Z）'} onClick={() => void doRedo()}>
+          <Redo2 size={15} />
+        </button>
         <button className={classNames('icon-btn', paletteOpen && 'active')} title="节点面板" onClick={() => setPaletteOpen((v) => !v)}>
           {paletteOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
         </button>

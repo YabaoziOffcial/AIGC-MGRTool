@@ -151,7 +151,7 @@ src/
 - **路由**：`#/`、`#/settings`、`#/p/:id/{overview|script|storyboard|canvas|assets|delivery|settings}`，查询参数承载 `chapter/canvas/asset/shot` 深链。
 - **状态**：单一 `useApp` store 存 bootstrap / 项目 / 设置 / 任务 / Toast，以及对各领域的 `versions` 失效计数；SSE 事件只更新计数，页面 hooks 依赖计数重新拉取。
 - **分镜内核**：一份 `shots + commands`，表格与卡片只是渲染层；切换视图保留选中项。
-- **画布**：交互完全在 `CanvasStage`（平移 / 缩放 / 拖动 / 框选 / 连线 / 小地图），页面只做持久化与面板，拖动结束才写库。
+- **画布**：交互完全在 `CanvasStage`（平移 / 缩放 / 拖动 / 框选 / 连线 / 小地图），页面只做持久化与面板，拖动结束才写库。`n- **撤销栈**：`useHistory` 保存 50 条命令（undo/redo 闭包），画布与分镜的编辑、创建、复制、移动、连线、删除各自包成命令；删除走快照恢复端点，文件保留。
 
 ## 9. 交付包
 
@@ -188,4 +188,4 @@ ZIP 使用 store-only 实现（`server/zip.ts`），避免引入 archiver 依赖
 | ffmpeg 合成 / 抽帧 / 烧字幕 | 新增 `server/media.ts`，在 `compose` / `extract` 任务中调用；交付包改用 mp4 |
 | 新节点类型 | `shared/constants.ts` 的 `NODE_TYPES` + `CanvasStage` 渲染 + `taskTypeForNode` |
 | 新交付物（PDF / xlsx） | `server/export.ts` 增加 item 与生成逻辑 |
-| 撤销栈 | 画布命令层记录快照（服务端或前端），当前版本未实现 |
+| 撤销栈 | `src/lib/history.ts` + 各页面命令包装；删除恢复走 `/api/.../restore`，新增可撤销动作时补 `undo/redo` 闭包 |
