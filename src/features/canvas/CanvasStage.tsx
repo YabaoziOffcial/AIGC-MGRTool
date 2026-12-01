@@ -6,6 +6,7 @@ import {
   Clapperboard,
   Copy,
   Download,
+  Grid2X2,
   Image as ImageIcon,
   Loader2,
   MonitorUp,
@@ -20,7 +21,7 @@ import {
   RotateCw,
   Images,
 } from 'lucide-react';
-import type { CanvasEdge, CanvasNode, NodeGroup, NodeType } from '../../../shared/types.ts';
+import type { CanvasEdge, CanvasNode, NodeGroup, NodeType, NodeVersion } from '../../../shared/types.ts';
 import { NODE_TYPES, SHOT_STATUS_META } from '../../../shared/constants.ts';
 import { classNames, fileUrl, percent } from '../../lib/format.ts';
 
@@ -82,6 +83,7 @@ export function CanvasStage({
   onSelect,
   onOpenNode,
   onSelectVersion,
+  onItemAction,
   onMoveNodes,
   onCreateAt,
   onConnect,
@@ -104,6 +106,8 @@ export function CanvasStage({
   onOpenNode: (node: CanvasNode) => void;
   /** 多图组里点选某一张（设为当前） */
   onSelectVersion: (node: CanvasNode, versionId: string) => void;
+  /** 组内单图操作：超分 / 宫格切分 / 局部重绘 */
+  onItemAction: (node: CanvasNode, version: NodeVersion, action: 'upscale' | 'split' | 'inpaint') => void;
   onMoveNodes: (updates: { id: string; x: number; y: number }[]) => void;
   onCreateAt: (x: number, y: number) => void;
   onConnect: (srcId: string, dstId: string) => void;
@@ -481,9 +485,7 @@ export function CanvasStage({
               }}
             >
               <div className="canvas-node__head">
-                <span className="canvas-node__icon" style={{ color: meta.accent, background: `${meta.accent}1a` }}>
-                  {ICONS[meta.icon] ?? <ImageIcon size={13} />}
-                </span>
+                <span className="canvas-node__dot" style={{ background: meta.accent }} title={meta.name} />
                 <b className="ellipsis">{node.title || meta.name}</b>
                 {node.batch_versions && node.batch_versions.length > 1 ? (
                   <span className="canvas-node__badge">{node.batch_versions.length} 张组</span>
@@ -501,7 +503,7 @@ export function CanvasStage({
                       }}
                     >
                       {node.batch_versions.map((item, index) => (
-                        <button
+                        <div
                           key={item.id}
                           className={classNames('canvas-node__batch-item', item.selected === 1 && 'active')}
                           title={`第 ${index + 1} 张 · 单击设为当前`}
@@ -520,7 +522,36 @@ export function CanvasStage({
                             draggable={false}
                             loading="lazy"
                           />
-                        </button>
+                          <div className="canvas-node__item-actions">
+                            <button
+                              title="超分"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onItemAction(node, item, 'upscale');
+                              }}
+                            >
+                              <Sparkles size={10} />
+                            </button>
+                            <button
+                              title="宫格切分入库"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onItemAction(node, item, 'split');
+                              }}
+                            >
+                              <Grid2X2 size={10} />
+                            </button>
+                            <button
+                              title="局部重绘"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onItemAction(node, item, 'inpaint');
+                              }}
+                            >
+                              <Brush size={10} />
+                            </button>
+                          </div>
+                        </div>
                       ))}
                     </div>
                   ) : (

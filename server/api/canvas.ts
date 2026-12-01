@@ -13,7 +13,8 @@ import type {
   Task,
 } from '../../shared/types.ts';
 import { ASPECT_RATIOS, DEMO_MODEL, EDGE_PORTS, MODELS, NODE_TYPES } from '../../shared/constants.ts';
-import { projectDir } from '../config.ts';
+import { projectDir, toPosix } from '../config.ts';
+import { cropGrid } from '../media.ts';
 import { all, db, get, getProjectRow, listProjectIds, run, updateProjectJson } from '../db.ts';
 import { delRoute, getRoute, patchRoute, postRoute } from '../http.ts';
 import { publish } from '../events.ts';
@@ -777,6 +778,80 @@ export function registerCanvasRoutes(): void {
       throw err;
     }
     return nodeView(projectId, get<CanvasNode>(database, 'SELECT * FROM node WHERE id = ?', node.id) as CanvasNode);
+  });
+
+  /** 宫格切分入库：把某个版本按 rows×cols 切成多张，各自成为一个资产 */
+  postRoute('/api/node-versions/:versionId/split-grid', async ({ params, body }) => {
+    let found: { projectId: string; node: CanvasNode; version: NodeVersion } | null = null;
+    for (const projectId of listProjectIds()) {
+      try {
+        const version = get<NodeVersion>(db(projectId), 'SELECT * FROM node_version WHERE id = ?', params.versionId);
+        if (!version) continue;
+        const node = get<CanvasNode>(db(projectId), 'SELECT * FROM node WHERE id = ?', version.node_id);
+        if (node) {
+          found = { projectId, node, version };
+          break;
+        }
+      } catch {
+        /* skip */
+      }
+    }
+    if (!found) throw new ApiError(404, 'NOT_FOUND', '版本不存在');
+    const input = (body ?? {}) as { rows?: number; cols?: number };
+    const rows = Math.min(6, Math.max(1, Math.floor(Number(input.rows ?? 2)) || 2));
+    const cols = Math.min(6, Math.max(1, Math.floor(Number(input.cols ?? 2)) || 2));
+    const { projectId, node, version } = found;
+    const database = db(projectId);
+    const absSrc = path.join(projectDir(projectId), version.file_path);
+    if (!fs.existsSync(absSrc)) throw badRequest('产物文件不存在，无法切图', 'version');
+    let cells: { path: string; width: number; height: number }[];
+    try {
+      cells = await cropGrid(
+        absSrc,
+        path.join(projectDir(projectId), 'renders/canvas', node.id, 'split'),
+        `${version.id}-${rows}x${cols}`,
+        rows,
+        cols,
+      );
+    } catch (err) {
+      throw badRequest(`切图失败：${(err as Error).message}`, 'version');
+    }
+    let tag = get<{ id: string }>(database, 'SELECT id FROM tag WHERE project_id = ? AND name = ?', projectId, '切图');
+    if (!tag) {
+      const tagId = uid('tag_');
+      run(database, 'INSERT INTO tag (id, project_id, name, color) VALUES (?, ?, ?, ?)', tagId, projectId, '切图', '#22d3ee');
+      tag = { id: tagId };
+    }
+    const created: Asset[] = [];
+    const t = now();
+    for (const cell of cells) {
+      const assetId = uid('ast_');
+      const rel = toPosix(path.relative(projectDir(projectId), cell.path));
+      const name = `${node.title ?? '画布产物'} · ${rows}×${cols} 切图`;
+      run(
+        database,
+        `INSERT INTO asset (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash,
+          source, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
+         VALUES (?, ?, 'image', ?, ?, ?, ?, ?, NULL, ?, NULL, 'canvas', ?, NULL, NULL, ?, ?, 'active', ?, ?)`,
+        assetId,
+        projectId,
+        name,
+        rel,
+        rel,
+        cell.width,
+        cell.height,
+        fs.statSync(cell.path).size,
+        node.title ?? null,
+        JSON.stringify({ split_from_version: version.id, rows, cols }),
+        version.asset_id ?? null,
+        t,
+        t,
+      );
+      run(database, 'INSERT OR IGNORE INTO asset_tag (asset_id, tag_id) VALUES (?, ?)', assetId, tag.id);
+      publish({ type: 'asset', project_id: projectId, asset_id: assetId });
+      created.push(get<Asset>(database, 'SELECT * FROM asset WHERE id = ?', assetId) as Asset);
+    }
+    return { created, rows, cols, cell_size: { width: cells[0]?.width ?? 0, height: cells[0]?.height ?? 0 } };
   });
 
   postRoute('/api/nodes/:nodeId/sync-asset', ({ params }) => {

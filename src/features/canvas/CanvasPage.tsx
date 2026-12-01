@@ -33,6 +33,7 @@ import type {
   CanvasNode,
   NodeGroup,
   NodeType,
+  NodeVersion,
   ProjectSummary,
   TaskView,
 } from '../../../shared/types.ts';
@@ -139,6 +140,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [resourcesOpen, setResourcesOpen] = useState(true);
   const [agentOpen, setAgentOpen] = useState(true);
+  const [splitTarget, setSplitTarget] = useState<{ node: CanvasNode; version: NodeVersion } | null>(null);
   const [resQuery, setResQuery] = useState('');
   const [resCategory, setResCategory] = useState<string>('all');
   const [batchOpen, setBatchOpen] = useState(false);
@@ -813,6 +815,22 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
     }
   };
 
+  /** 按标题 / id 找节点：找不到就退回当前选中或最近用的节点 */
+  const resolveAgentNode = (title?: string, id?: string): CanvasNode | null => {
+    if (id) {
+      const byId = mergedNodes.find((node) => node.id === id);
+      if (byId) return byId;
+    }
+    if (title) {
+      const exact = mergedNodes.find((node) => (node.title ?? '') === title);
+      if (exact) return exact;
+      const fuzzy = mergedNodes.find((node) => (node.title ?? '').includes(title) || title.includes(node.title ?? '\u0000'));
+      if (fuzzy) return fuzzy;
+    }
+    const selectedNode = mergedNodes.find((node) => selected.has(node.id));
+    return selectedNode ?? lastAgentNode.current ?? null;
+  };
+
   /** 执行 Agent 拿到的动作（用画布现有 API 落地） */
   const runAgentAction = async (action: AgentAction) => {
     const center = centerViewport();
@@ -850,12 +868,78 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
       return null;
     }
     if (action.type === 'open_node') {
-      const target = mergedNodes.find((node) => (node.title ?? '') === action.node_title);
+      const target = resolveAgentNode(action.node_title, action.node_id);
       if (target) setDrawerId(target.id);
       else toast('没有找到这个节点', 'err');
       return target ?? null;
     }
+    if (action.type === 'update_prompt') {
+      const target = resolveAgentNode(action.node_title, action.node_id);
+      if (!target) {
+        toast('没有找到要改的节点', 'err');
+        return null;
+      }
+      const next = { ...readData(target.data_json), prompt: action.prompt };
+      await applyNodePatch(target.id, { data_json: next });
+      lastAgentNode.current = target;
+      return target;
+    }
+    if (action.type === 'connect') {
+      const from = resolveAgentNode(action.from_title, undefined);
+      const to = resolveAgentNode(action.to_title, undefined);
+      if (!from || !to) {
+        toast('连线失败：没找到起点或终点节点', 'err');
+        return null;
+      }
+      try {
+        await api.canvases.connect(canvasId ?? '', from.id, to.id, action.port ?? 'prompt');
+        toast(`已连接「${from.title ?? '节点'}」→「${to.title ?? '节点'}」`, 'ok');
+        refresh();
+      } catch (err) {
+        toast((err as Error).message, 'err');
+      }
+      return null;
+    }
+    if (action.type === 'delete_node') {
+      const target = resolveAgentNode(action.node_title, action.node_id);
+      if (!target) {
+        toast('没有找到要删除的节点', 'err');
+        return null;
+      }
+      try {
+        await api.canvases.deleteNode(target.id);
+        setNodes((prev) => prev.filter((node) => node.id !== target.id));
+        setEdges((prev) => prev.filter((edge) => edge.src_id !== target.id && edge.dst_id !== target.id));
+        toast(`已删除「${target.title ?? '节点'}」`, 'ok');
+        refresh();
+      } catch (err) {
+        toast((err as Error).message, 'err');
+      }
+      return null;
+    }
     return null;
+  };
+
+  /** 组内单图操作：超分 / 宫格切分 / 局部重绘 */
+  const handleItemAction = async (node: CanvasNode, version: NodeVersion, action: 'upscale' | 'split' | 'inpaint') => {
+    if (action === 'split') {
+      setSplitTarget({ node, version });
+      return;
+    }
+    // 超分 / 重绘都走「上游图片」端口，先把这张设为当前，下游才会读到它
+    await selectVersion(node, version.id);
+    const type: NodeType = action === 'upscale' ? 'upscale' : 'inpaint';
+    const created = await createNode(type, node.x + (node.w ?? 264) + 70, node.y, {
+      prompt: action === 'inpaint' ? String(readData(node.data_json).prompt ?? '') : '',
+    });
+    if (!created) return;
+    try {
+      await api.canvases.connect(canvasId ?? '', node.id, created.id, 'image');
+      refresh();
+      toast(action === 'upscale' ? '已建高清节点，设好倍数后点生成' : '已建重绘节点，写清重绘内容后生成', 'ok');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
   };
 
   const nudgeSelected = (dx: number, dy: number) => {
@@ -1129,6 +1213,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
             onSelect={setSelected}
             onOpenNode={(node) => setDrawerId(node.id)}
             onSelectVersion={(node, versionId) => void selectVersion(node, versionId)}
+            onItemAction={(node, version, action) => void handleItemAction(node, version, action)}
             onMoveNodes={moveNodes}
             onCreateAt={(x, y) => setPicker({ x, y })}
             onConnect={connectNodes}
@@ -1147,12 +1232,25 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
               open: (node) => setDrawerId(node.id),
             }}
           />
-          <div className="cv-hud">
-            <button className="cv-hud-btn" onClick={() => zoomBy(1 / 1.15)}><Minus size={13} /></button>
+          <div className="cv-toolbar">
+            <button className="cv-tool" disabled={!history.canUndo} title="撤销" onClick={() => void doUndo()}>
+              <Undo2 size={14} />
+            </button>
+            <button className="cv-tool" disabled={!history.canRedo} title="重做" onClick={() => void doRedo()}>
+              <Redo2 size={14} />
+            </button>
+            <span className="cv-tool-sep" />
+            <button className="cv-tool" title="缩小" onClick={() => zoomBy(1 / 1.15)}>
+              <Minus size={14} />
+            </button>
             <span className="cv-zoom mono">{Math.round(viewport.zoom * 100)}%</span>
-            <button className="cv-hud-btn" onClick={() => zoomBy(1.15)}><Plus size={13} /></button>
-            <span className="cv-hud-sep" />
-            <button className="cv-hud-btn wide" onClick={fitView}><Maximize size={12} /> 适应视图</button>
+            <button className="cv-tool" title="放大" onClick={() => zoomBy(1.15)}>
+              <Plus size={14} />
+            </button>
+            <span className="cv-tool-sep" />
+            <button className="cv-tool wide" onClick={fitView} title="适应视图">
+              <Maximize size={12} /> 适应
+            </button>
           </div>
           <div className="cv-selection-bar">
             {selected.size ? <span className="badge run">{selected.size} 个节点</span> : <span className="dim">拖拽框选 · Shift 加选</span>}
@@ -1281,6 +1379,16 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
           setBatchOpen(false);
           toast(`已入队 ${count} 个任务`, 'ok');
           refresh();
+        }}
+      />
+
+      <SplitGridModal
+        target={splitTarget}
+        onClose={() => setSplitTarget(null)}
+        onDone={(count) => {
+          useApp.getState().bump('asset');
+          refresh();
+          toast(`已切出 ${count} 张并入库到资产库`, 'ok');
         }}
       />
 
@@ -1634,14 +1742,41 @@ function Minimap({ nodes, viewport, stage, onJump }: { nodes: CanvasNode[]; view
     w: (stageRect?.width ?? 900) / viewport.zoom,
     h: (stageRect?.height ?? 600) / viewport.zoom,
   };
+  const [dragging, setDragging] = useState(false);
+  const jumpTo = (clientX: number, clientY: number, rect: DOMRect) => {
+    const wx = minX + (clientX - rect.left) / scale;
+    const wy = minY + (clientY - rect.top) / scale;
+    onJump({
+      zoom: viewport.zoom,
+      x: -(wx * viewport.zoom) + (stageRect?.width ?? 900) / 2,
+      y: -(wy * viewport.zoom) + (stageRect?.height ?? 600) / 2,
+    });
+  };
   return (
-    <div className="cv-minimap" title="点击跳转视口">
-      <svg width={width} height={height} onClick={(e) => {
-        const rect = (e.currentTarget as unknown as SVGSVGElement).getBoundingClientRect();
-        const wx = minX + ((e.clientX - rect.left) / scale);
-        const wy = minY + ((e.clientY - rect.top) / scale);
-        onJump({ zoom: viewport.zoom, x: -(wx * viewport.zoom) + (stageRect?.width ?? 900) / 2, y: -(wy * viewport.zoom) + (stageRect?.height ?? 600) / 2 });
-      }}>
+    <div className="cv-minimap" title="拖动小地图跳转视口">
+      <svg
+        width={width}
+        height={height}
+        style={{ cursor: dragging ? 'grabbing' : 'crosshair' }}
+        onPointerDown={(e) => {
+          const target = e.currentTarget as unknown as SVGSVGElement;
+          target.setPointerCapture(e.pointerId);
+          setDragging(true);
+          jumpTo(e.clientX, e.clientY, target.getBoundingClientRect());
+        }}
+        onPointerMove={(e) => {
+          if (!dragging) return;
+          jumpTo(e.clientX, e.clientY, (e.currentTarget as unknown as SVGSVGElement).getBoundingClientRect());
+        }}
+        onPointerUp={(e) => {
+          setDragging(false);
+          try {
+            (e.currentTarget as unknown as SVGSVGElement).releasePointerCapture(e.pointerId);
+          } catch {
+            /* 已释放 */
+          }
+        }}
+      >
         {nodes.map((node) => (
           <rect
             key={node.id}
@@ -1666,6 +1801,67 @@ function Minimap({ nodes, viewport, stage, onJump }: { nodes: CanvasNode[]; view
         />
       </svg>
     </div>
+  );
+}
+
+/* ───────────────────────── 画布重命名 / 新建 ───────────────────────── */
+
+function SplitGridModal({
+  target,
+  onClose,
+  onDone,
+}: {
+  target: { node: CanvasNode; version: NodeVersion } | null;
+  onClose: () => void;
+  onDone: (count: number) => void;
+}) {
+  const toast = useApp((s) => s.toast);
+  const [busy, setBusy] = useState<string | null>(null);
+  const presets: { label: string; hint: string; rows: number; cols: number }[] = [
+    { label: '1 × 3', hint: '三视图 / 横向三联', rows: 1, cols: 3 },
+    { label: '3 × 1', hint: '纵向三联', rows: 3, cols: 1 },
+    { label: '2 × 2', hint: '四格', rows: 2, cols: 2 },
+    { label: '3 × 3', hint: '九宫格', rows: 3, cols: 3 },
+  ];
+
+  const run = async (rows: number, cols: number) => {
+    if (!target) return;
+    const key = `${rows}x${cols}`;
+    setBusy(key);
+    try {
+      const result = await api.canvases.splitGrid(target.version.id, rows, cols);
+      onDone(result.created.length);
+      onClose();
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal
+      open={Boolean(target)}
+      onClose={onClose}
+      title={`宫格切分「${target?.node.title ?? '节点'}」`}
+      description="按网格切开后，每一格都会成为一个独立资产（打上「切图」标签）"
+      width={460}
+    >
+      <div className="split-grid-presets">
+        {presets.map((preset) => (
+          <button
+            key={preset.label}
+            className="split-preset"
+            disabled={Boolean(busy)}
+            onClick={() => void run(preset.rows, preset.cols)}
+          >
+            <b>{preset.label}</b>
+            <span className="dim">{preset.hint}</span>
+            {busy === `${preset.rows}x${preset.cols}` ? <Loader2 size={12} className="spin" /> : null}
+          </button>
+        ))}
+      </div>
+    </Modal>
   );
 }
 

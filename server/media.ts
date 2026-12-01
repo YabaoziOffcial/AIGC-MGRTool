@@ -80,6 +80,36 @@ export async function makeThumbnail(abs: string, outAbs: string, maxWidth = 720)
   return { width: info.width, height: info.height };
 }
 
+/** 把一张图按 rows×cols 等分切块，返回切好的绝对路径（用于九宫格 / 三视图入库） */
+export async function cropGrid(
+  absSrc: string,
+  outDirAbs: string,
+  baseName: string,
+  rows: number,
+  cols: number,
+): Promise<{ path: string; width: number; height: number }[]> {
+  fs.mkdirSync(outDirAbs, { recursive: true });
+  const meta = await sharp(absSrc).metadata();
+  const width = meta.width ?? 0;
+  const height = meta.height ?? 0;
+  if (!width || !height) throw new Error('图片尺寸读取失败，无法切图');
+  const cellW = Math.floor(width / cols);
+  const cellH = Math.floor(height / rows);
+  if (cellW < 8 || cellH < 8) throw new Error(`切分过细：单格只有 ${cellW}×${cellH}`);
+  const out: { path: string; width: number; height: number }[] = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const abs = path.join(outDirAbs, `${baseName}-r${row + 1}c${col + 1}.png`);
+      await sharp(absSrc)
+        .extract({ left: col * cellW, top: row * cellH, width: cellW, height: cellH })
+        .png({ quality: 92 })
+        .toFile(abs);
+      out.push({ path: abs, width: cellW, height: cellH });
+    }
+  }
+  return out;
+}
+
 /** 读取视频时长与尺寸（ffmpeg -i 输出解析，不依赖 ffprobe） */
 export async function probeVideo(abs: string): Promise<{ duration: number; width: number | null; height: number | null }> {
   let stderr = '';

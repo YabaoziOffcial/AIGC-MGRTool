@@ -14,7 +14,7 @@ import { readModelConfig } from './model-config.ts';
 const CHAT_TIMEOUT_MS = 30000;
 const MAX_ACTIONS = 6;
 
-const ACTION_TYPES = new Set(['create_node', 'generate', 'sync_assets', 'auto_layout', 'open_node']);
+const ACTION_TYPES = new Set(['create_node', 'generate', 'update_prompt', 'connect', 'delete_node', 'sync_assets', 'auto_layout', 'open_node']);
 
 function safeJson<T>(raw: string | null | undefined, fallback: T): T {
   if (!raw) return fallback;
@@ -74,6 +74,29 @@ function clampActions(actions: AgentAction[]): AgentAction[] {
       if (action.type === 'open_node') {
         return { type: 'open_node', node_title: action.node_title ? String(action.node_title).slice(0, 40) : undefined };
       }
+      if (action.type === 'update_prompt') {
+        return {
+          type: 'update_prompt',
+          node_id: action.node_id ? String(action.node_id) : undefined,
+          node_title: action.node_title ? String(action.node_title).slice(0, 40) : undefined,
+          prompt: String(action.prompt ?? '').slice(0, 2000),
+        };
+      }
+      if (action.type === 'connect') {
+        return {
+          type: 'connect',
+          from_title: action.from_title ? String(action.from_title).slice(0, 40) : undefined,
+          to_title: action.to_title ? String(action.to_title).slice(0, 40) : undefined,
+          port: action.port ? String(action.port).slice(0, 20) : undefined,
+        };
+      }
+      if (action.type === 'delete_node') {
+        return {
+          type: 'delete_node',
+          node_id: action.node_id ? String(action.node_id) : undefined,
+          node_title: action.node_title ? String(action.node_title).slice(0, 40) : undefined,
+        };
+      }
       return action;
     });
 }
@@ -85,6 +108,9 @@ const HELP_TEXT = [
   '· 「生成一张：雨夜天台，红衣女孩」——新建图片节点并排队出图',
   '· 「生成 3 张三视图：角色正面侧面背面」——多图组一次出 3 张',
   '· 「加一个提示词节点：霓虹灯下的巷口」',
+  '· 「把「图片 01」的提示词改成 雨夜天台，红衣女孩」',
+  '· 「把「提示词」连到「图片 01」」',
+  '· 「删除「备注」」',
   '· 「把这些入库」——把画布节点产物同步到资产库',
   '· 「整理一下画布」——按连线自动排版',
   '· 「打开 xxx」——打开某个节点详情',
@@ -115,6 +141,40 @@ function pickTitle(text: string): string | undefined {
 export function ruleReply(text: string): AgentReply {
   const raw = String(text ?? '').trim();
   if (!raw) return { reply: HELP_TEXT, actions: [], mode: 'rule' };
+
+  // 改提示词
+  if (/(提示词|prompt)\s*(改成|换成|改为|设为|更新为|替换为)/i.test(raw)) {
+    const match = /(?:提示词|prompt)\s*(?:改成|换成|改为|设为|更新为|替换为)[：:\s]*([\s\S]+)/i.exec(raw);
+    const prompt = (match?.[1] ?? '').trim();
+    const title = pickTitle(raw);
+    if (!prompt) return { reply: '要改成什么提示词？把新提示词一起发我。', actions: [], mode: 'rule' };
+    return {
+      reply: `把${title ? `「${title}」的` : '节点的'}提示词改成：${prompt.slice(0, 40)}`,
+      actions: [{ type: 'update_prompt', node_title: title, prompt }],
+      mode: 'rule',
+    };
+  }
+  // 连线
+  if (/(连起来|连接|接到|连到|连上|连线)/.test(raw)) {
+    const quoted = [...raw.matchAll(/[「“"]([^」”"]{1,24})[」”"]/g)].map((m) => m[1]);
+    let from = quoted[0];
+    let to = quoted[1];
+    if (!from || !to) {
+      const seq = /([^\s「」“”，,]{1,20})\s*(?:接到|连接到|连到|连上|连接到)\s*([^\s「」“”，,]{1,20})/.exec(raw);
+      from = from ?? seq?.[1];
+      to = to ?? seq?.[2];
+    }
+    if (from && to) {
+      return { reply: `把「${from}」连到「${to}」。`, actions: [{ type: 'connect', from_title: from, to_title: to }], mode: 'rule' };
+    }
+    return { reply: '要连哪两个节点？用「把「A」连到「B」」的写法。', actions: [], mode: 'rule' };
+  }
+  // 删节点
+  if (/(删除|删掉|移除)\s*(节点)?/.test(raw)) {
+    const title = pickTitle(raw) ?? /(?:删除|删掉|移除)\s*节点?\s*([^\s，。]{1,24})/.exec(raw)?.[1];
+    if (!title) return { reply: '要删哪个节点？用「删除「节点名」」的写法。', actions: [], mode: 'rule' };
+    return { reply: `删除「${title}」节点。`, actions: [{ type: 'delete_node', node_title: title }], mode: 'rule' };
+  }
 
   // 入库
   if (/(入库|同步资产|存进资产库|收进资产库)/.test(raw)) {
@@ -173,6 +233,9 @@ function systemPrompt(context: string): string {
     '可用动作：',
     '{"type":"create_node","node_type":"text|image|video","title":"可选","prompt":"提示词","count":1-4}',
     '{"type":"generate","node_title":"要生成的节点标题（可省略，默认最新建的节点）"}',
+    '{"type":"update_prompt","node_title":"节点标题（可省略，默认选中/最新节点）","prompt":"新提示词"}',
+    '{"type":"connect","from_title":"起点节点标题","to_title":"终点节点标题","port":"prompt|image|first_frame|last_frame|video（可省略）"}',
+    '{"type":"delete_node","node_title":"要删除的节点标题"}',
     '{"type":"sync_assets"}',
     '{"type":"auto_layout"}',
     '{"type":"open_node","node_title":"节点标题"}',

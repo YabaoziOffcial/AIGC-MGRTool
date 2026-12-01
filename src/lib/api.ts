@@ -229,6 +229,12 @@ export const api = {
       }>('POST', `/api/nodes/${nodeId}/generate`, input),
     selectVersion: (nodeId: string, versionId: string) => request<CanvasNode>('POST', `/api/nodes/${nodeId}/select-version`, { version_id: versionId }),
     syncAsset: (nodeId: string) => request<{ asset: Asset; node: CanvasNode; duplicate: boolean }>('POST', `/api/nodes/${nodeId}/sync-asset`, {}),
+    splitGrid: (versionId: string, rows: number, cols: number) =>
+      request<{ created: Asset[]; rows: number; cols: number; cell_size: { width: number; height: number } }>(
+        'POST',
+        `/api/node-versions/${versionId}/split-grid`,
+        { rows, cols },
+      ),
     syncAssets: (canvasId: string, nodeIds?: string[]) =>
       request<{ created: Asset[]; duplicated: number; skipped: { node_id: string; title: string | null; reason: string }[]; total: number }>(
         'POST',

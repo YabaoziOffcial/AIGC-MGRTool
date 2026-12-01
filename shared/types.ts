@@ -499,9 +499,12 @@ export interface AgentMessage {
 export type AgentAction =
   | { type: 'create_node'; node_type: 'text' | 'image' | 'video'; title?: string; prompt?: string; count?: number }
   | { type: 'generate'; node_title?: string; node_id?: string }
+  | { type: 'update_prompt'; node_title?: string; node_id?: string; prompt: string }
+  | { type: 'connect'; from_title?: string; to_title?: string; port?: string }
+  | { type: 'delete_node'; node_title?: string; node_id?: string }
   | { type: 'sync_assets' }
   | { type: 'auto_layout' }
-  | { type: 'open_node'; node_title?: string };
+  | { type: 'open_node'; node_title?: string; node_id?: string };
 
 export interface AgentReply {
   reply: string;

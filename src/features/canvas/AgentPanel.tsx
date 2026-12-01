@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Bot, Loader2, X } from 'lucide-react';
+import { ArrowUp, Bot, Check, Loader2, ShieldQuestion, X } from 'lucide-react';
 import type { AgentAction, AgentMessage } from '../../../shared/types.ts';
 import { api } from '../../lib/api.ts';
 import { classNames } from '../../lib/format.ts';
@@ -9,8 +9,10 @@ const WELCOME: AgentMessage = {
   content: [
     '我是画布助手。可以直接指挥我：',
     '· 「生成 3 张三视图：角色正面侧面背面」',
-    '· 「加一个提示词节点：霓虹灯下的巷口」',
-    '· 「把这些入库」「整理一下画布」',
+    '· 「把「提示词」的提示词改成 雨夜天台」',
+    '· 「把「提示词」连到「图片 01」」',
+    '· 「删除「备注」」「把这些入库」「整理画布」',
+    '动作执行前会先问你一次。',
   ].join('\n'),
 };
 
@@ -20,12 +22,18 @@ const QUICK: { label: string; text: string }[] = [
   { label: '出 3 张', text: '生成 3 张：雨夜天台，红衣女孩，电影感' },
 ];
 
-function actionLabel(action: AgentAction): string {
+export function actionLabel(action: AgentAction): string {
   switch (action.type) {
     case 'create_node':
       return `新建${action.node_type === 'text' ? '提示词' : action.node_type === 'video' ? '视频' : '图片'}节点`;
     case 'generate':
       return '排队生成';
+    case 'update_prompt':
+      return '改提示词';
+    case 'connect':
+      return '连线';
+    case 'delete_node':
+      return '删除节点';
     case 'sync_assets':
       return '同步资产';
     case 'auto_layout':
@@ -35,6 +43,14 @@ function actionLabel(action: AgentAction): string {
     default:
       return String((action as { type?: string }).type ?? '动作');
   }
+}
+
+function actionDetail(action: AgentAction): string {
+  if (action.type === 'create_node') return action.prompt ? action.prompt.slice(0, 40) : '空节点';
+  if (action.type === 'update_prompt') return action.prompt.slice(0, 40);
+  if (action.type === 'connect') return `${action.from_title ?? '?'} → ${action.to_title ?? '?'}`;
+  if (action.type === 'delete_node' || action.type === 'open_node') return action.node_title ?? '';
+  return '';
 }
 
 export function AgentPanel({
@@ -52,6 +68,7 @@ export function AgentPanel({
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<'llm' | 'rule'>('rule');
+  const [pending, setPending] = useState<AgentAction[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -62,7 +79,7 @@ export function AgentPanel({
         if (alive) setMode(status.mode);
       })
       .catch(() => {
-        /* 忽略：状态拿不到就按规则模式展示 */
+        /* 状态拿不到就按规则模式展示 */
       });
     return () => {
       alive = false;
@@ -72,7 +89,21 @@ export function AgentPanel({
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, busy]);
+  }, [messages, busy, pending]);
+
+  const runActions = async (actions: AgentAction[]) => {
+    setPending(null);
+    const done: string[] = [];
+    for (const action of actions) {
+      try {
+        await onAction(action);
+        done.push(actionLabel(action));
+      } catch (err) {
+        done.push(`${actionLabel(action)}失败：${(err as Error).message}`);
+      }
+    }
+    setMessages((prev) => [...prev, { role: 'assistant', content: `已执行：${done.join(' · ')}` }]);
+  };
 
   const send = async (text: string) => {
     const content = text.trim();
@@ -81,6 +112,7 @@ export function AgentPanel({
     setMessages(next);
     setInput('');
     setBusy(true);
+    setPending(null);
     try {
       const result = await api.agent.chat(projectId, { messages: next, canvas_id: canvasId });
       if (result.mode !== mode) setMode(result.mode);
@@ -88,18 +120,7 @@ export function AgentPanel({
       if (result.error) {
         setMessages((prev) => [...prev, { role: 'assistant', content: `⚠️ ${result.error}` }]);
       }
-      if (result.actions.length) {
-        const done: string[] = [];
-        for (const action of result.actions) {
-          try {
-            await onAction(action);
-            done.push(actionLabel(action));
-          } catch (err) {
-            done.push(`${actionLabel(action)}失败：${(err as Error).message}`);
-          }
-        }
-        setMessages((prev) => [...prev, { role: 'assistant', content: `已执行：${done.join(' · ')}` }]);
-      }
+      if (result.actions.length) setPending(result.actions);
     } catch (err) {
       setMessages((prev) => [...prev, { role: 'assistant', content: `出错了：${(err as Error).message}` }]);
     } finally {
@@ -134,9 +155,39 @@ export function AgentPanel({
         ) : null}
       </div>
 
+      {pending ? (
+        <div className="cv-agent__confirm">
+          <div className="cv-agent__confirm-head">
+            <ShieldQuestion size={12} /> 执行前确认（{pending.length} 个动作）
+          </div>
+          <ul className="cv-agent__confirm-list">
+            {pending.map((action, index) => (
+              <li key={index}>
+                <b>{actionLabel(action)}</b>
+                {actionDetail(action) ? <span className="dim"> · {actionDetail(action)}</span> : null}
+              </li>
+            ))}
+          </ul>
+          <div className="row" style={{ gap: 6 }}>
+            <button className="btn primary sm" onClick={() => void runActions(pending)}>
+              <Check size={12} /> 执行
+            </button>
+            <button
+              className="btn sm ghost"
+              onClick={() => {
+                setPending(null);
+                setMessages((prev) => [...prev, { role: 'assistant', content: '已取消这次操作。' }]);
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       <div className="cv-agent__quick">
         {QUICK.map((item) => (
-          <button key={item.label} className="chip" disabled={busy} onClick={() => void send(item.text)}>
+          <button key={item.label} className="chip" disabled={busy || Boolean(pending)} onClick={() => void send(item.text)}>
             {item.label}
           </button>
         ))}
@@ -163,5 +214,3 @@ export function AgentPanel({
     </aside>
   );
 }
-
-export { actionLabel };
