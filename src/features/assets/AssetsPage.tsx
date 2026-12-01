@@ -4,6 +4,8 @@ import {
   Copy,
   GitBranch,
   Image as ImageIcon,
+  LayoutGrid,
+  List,
   Loader2,
   Mic,
   Plus,
@@ -70,6 +72,8 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
   const [busy, setBusy] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(query.get('asset'));
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
+  const [sortBy, setSortBy] = useState<'updated' | 'created' | 'name'>('updated');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const fileInput = useRef<HTMLInputElement>(null);
 
   const assets = useAsync(
@@ -86,7 +90,15 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
   const tags = useAsync(() => api.assets.tags(project.id), [project.id, assetVersion]);
   const characters = useAsync(() => api.characters.list(project.id), [project.id, assetVersion]);
 
-  const filtered = assets.data ?? [];
+  const filtered = useMemo(() => {
+    const list = [...(assets.data ?? [])];
+    list.sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name, 'zh-Hans-CN');
+      if (sortBy === 'created') return b.created_at - a.created_at;
+      return b.updated_at - a.updated_at;
+    });
+    return list;
+  }, [assets.data, sortBy]);
   const counts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const asset of assets.data ?? []) map[asset.kind] = (map[asset.kind] ?? 0) + 1;
@@ -220,6 +232,34 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
           ))}
         </div>
         <div className="spacer" />
+        <div className="assets-controls">
+          <select
+            className="select sm"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as 'updated' | 'created' | 'name')}
+            title="排序方式"
+          >
+            <option value="updated">最近更新</option>
+            <option value="created">最近创建</option>
+            <option value="name">名称 A→Z</option>
+          </select>
+          <div className="assets-view-toggle">
+            <button
+              className={classNames('chip', viewMode === 'grid' && 'active')}
+              onClick={() => setViewMode('grid')}
+              title="网格视图"
+            >
+              <LayoutGrid size={13} />
+            </button>
+            <button
+              className={classNames('chip', viewMode === 'list' && 'active')}
+              onClick={() => setViewMode('list')}
+              title="列表视图"
+            >
+              <List size={13} />
+            </button>
+          </div>
+        </div>
         <SearchInput value={queryText} onChange={setQueryText} placeholder="搜索名称 / 提示词…" className="assets-search" />
       </div>
 
@@ -311,7 +351,7 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         </div>
       ) : null}
 
-      <div className={classNames('asset-grid', density)}>
+      <div className={classNames('asset-grid', density, viewMode === 'list' && 'list')}>
         {filtered.map((asset) => (
           <article key={asset.id} className="asset-card hover-lift" onClick={() => setDetailId(asset.id)}>
             <div className="asset-thumb">
@@ -336,6 +376,7 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
                   ? `TTS 音色 · ${JSON.parse(asset.params_json || '{}').provider ?? '自定义'}`
                   : `${asset.source === 'canvas' ? '画布产物' : asset.source === 'generated' ? 'AI 生成' : '导入'} · ${formatRelative(asset.updated_at)}`}
               </span>
+              {asset.usage_count ? <span className="asset-used">已使用 {asset.usage_count} 次</span> : null}
               <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
                 {(asset.tags ?? []).slice(0, 3).map((t) => <span key={t.id} className="tag">{t.name}</span>)}
                 {asset.file_size ? <span className="dim" style={{ fontSize: 10 }}>{formatBytes(asset.file_size)}</span> : null}

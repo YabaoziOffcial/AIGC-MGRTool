@@ -243,7 +243,9 @@ export function registerAssetRoutes(): void {
     }
     const rows = all<Asset>(
       db(params.id),
-      `SELECT a.* FROM asset a WHERE ${clauses.join(' AND ')} ORDER BY a.created_at DESC LIMIT 400`,
+      `SELECT a.*,
+              (SELECT COUNT(DISTINCT r.shot_id) FROM shot_asset_ref r WHERE r.asset_id = a.id) AS usage_count
+         FROM asset a WHERE ${clauses.join(' AND ')} ORDER BY a.created_at DESC LIMIT 400`,
       ...values,
     );
     return withTags(params.id, rows);

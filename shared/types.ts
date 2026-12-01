@@ -90,6 +90,10 @@ export interface Asset {
   created_at: Millis;
   updated_at: Millis;
   tags?: Tag[];
+  /** 被多少个分镜引用（列表接口按 shot_asset_ref 统计） */
+  usage_count?: number;
+  /** 被多少个画布节点引用 */
+  canvas_count?: number;
 }
 
 export interface Tag {
