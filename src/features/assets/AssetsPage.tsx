@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Boxes,
   Copy,
+  GitBranch,
   Image as ImageIcon,
   Loader2,
   Mic,
@@ -16,7 +17,7 @@ import {
   UserRound,
   Wand2,
 } from 'lucide-react';
-import type { Asset, AssetCategory, AssetDetail, CharacterSummary, ModelSpec, ProjectSummary, Tag } from '../../../shared/types.ts';
+import type { Asset, AssetCategory, AssetDetail, AssetLineage, CharacterSummary, ModelSpec, ProjectSummary, Tag } from '../../../shared/types.ts';
 import { ASPECT_RATIOS, ASSET_KIND_META } from '../../../shared/constants.ts';
 import { api } from '../../lib/api.ts';
 import { useAsync, useDebounced } from '../../lib/hooks.ts';
@@ -637,6 +638,8 @@ function AssetDrawer({
             </div>
           )}
 
+          <AssetLineagePanel project={project} lineage={detail.data.lineage} onClose={onClose} />
+
           <div className="asset-usage">
             <div className="nd-section-title"><Wand2 size={12} /> 被引用（{detail.data.usage.length}）</div>
             {detail.data.usage.length ? (
@@ -668,6 +671,55 @@ function AssetDrawer({
       )}
       {confirmNode}
     </Drawer>
+  );
+}
+
+/* ───────────────────────── 资产血缘 ───────────────────────── */
+
+function AssetLineagePanel({ project, lineage, onClose }: { project: ProjectSummary; lineage: AssetLineage; onClose: () => void }) {
+  const hasAny =
+    Boolean(lineage.source) || lineage.parents.length > 0 || lineage.children.length > 0 || lineage.canvas_nodes.length > 0;
+  if (!hasAny) return null;
+  const openCanvas = (canvasId: string) => {
+    onClose();
+    navigate(projectPath(project.id, 'canvas', { canvas: canvasId }));
+  };
+  return (
+    <div className="asset-lineage">
+      <div className="nd-section-title"><GitBranch size={12} /> 血缘</div>
+      {lineage.source ? (
+        <button className="usage-row" onClick={() => openCanvas(lineage.source!.canvas_id)}>
+          <span>产出于「{lineage.source.canvas_name}」· {lineage.source.node_title ?? lineage.source.node_type}</span>
+          <span className="dim">去画布</span>
+        </button>
+      ) : null}
+      <div className="lineage-group">
+        <span className="dim">上游</span>
+        {lineage.parents.length
+          ? lineage.parents.map((parent) => (
+              <span key={parent.id} className="chip" title={parent.name}>{parent.name}</span>
+            ))
+          : <span className="dim">原创素材</span>}
+      </div>
+      <div className="lineage-group">
+        <span className="dim">衍生</span>
+        {lineage.children.length
+          ? lineage.children.map((child) => (
+              <span key={child.id} className="chip" title={child.name}>{child.name}</span>
+            ))
+          : <span className="dim">无</span>}
+      </div>
+      {lineage.canvas_nodes.length ? (
+        <div className="lineage-group">
+          <span className="dim">画布引用</span>
+          {lineage.canvas_nodes.map((node) => (
+            <button key={node.node_id} className="chip" onClick={() => openCanvas(node.canvas_id)}>
+              {node.canvas_name} · {node.node_title ?? node.node_type}
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

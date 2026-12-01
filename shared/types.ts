@@ -150,9 +150,47 @@ export interface GenerateAssetResult {
   model_key: string;
 }
 
+/** 资产由哪个画布节点产物入库而来 */
+export interface AssetLineageSource {
+  canvas_id: ID;
+  canvas_name: string;
+  node_id: ID;
+  node_type: string;
+  node_title: string | null;
+  version_id: ID;
+  created_at: Millis;
+}
+
+/** 画布上引用了某个资产的节点 */
+export interface AssetLineageNode {
+  canvas_id: ID;
+  canvas_name: string;
+  node_id: ID;
+  node_type: string;
+  node_title: string | null;
+}
+
+export interface AssetLineageRef {
+  id: ID;
+  name: string;
+  kind: Asset['kind'];
+  category: string | null;
+  thumb_path: string | null;
+  file_path: string;
+}
+
+/** 资产血缘：谁生了我、我生了谁、哪些节点引用我 */
+export interface AssetLineage {
+  source: AssetLineageSource | null;
+  parents: AssetLineageRef[];
+  children: AssetLineageRef[];
+  canvas_nodes: AssetLineageNode[];
+}
+
 export interface AssetDetail extends Asset {
   usage: AssetUsage[];
   versions_count: number;
+  lineage: AssetLineage;
 }
 
 /* ───────────────────────── 剧集 / 分镜 ───────────────────────── */
@@ -336,6 +374,8 @@ export interface NodeData {
   params?: Record<string, unknown>;
   source?: string;
   asset_id?: string;
+  /** 衍生来源资产：本节点产物入库时记为 asset.parent_asset_id */
+  source_asset_id?: string;
   duration_sec?: number;
   ratio?: AspectRatio;
   model_key?: string;

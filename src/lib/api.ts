@@ -4,6 +4,7 @@ import type {
   Asset,
   AssetCategory,
   AssetDetail,
+  AssetLineage,
   CharacterSummary,
   GenerateAssetInput,
   GenerateAssetResult,
@@ -148,6 +149,7 @@ export const api = {
     list: (projectId: string, params: { kind?: string; q?: string; tag?: string; category?: string; character_id?: string } = {}) =>
       request<Asset[]>('GET', `/api/projects/${projectId}/assets${query(params)}`),
     detail: (assetId: string) => request<AssetDetail>('GET', `/api/assets/${assetId}`),
+    lineage: (assetId: string) => request<AssetLineage>('GET', `/api/assets/${assetId}/lineage`),
     update: (
       assetId: string,
       input: { name?: string; prompt?: string; tags?: string[]; category?: AssetCategory | null; role?: string | null; character_id?: string | null; is_canonical?: boolean },
@@ -218,6 +220,12 @@ export const api = {
     generate: (nodeId: string, input: GenerateNodeInput) => request<{ task: TaskView; duplicate: boolean; quote: { count: number; eta_sec: number; cost: number; gpu_sec: number } }>('POST', `/api/nodes/${nodeId}/generate`, input),
     selectVersion: (nodeId: string, versionId: string) => request<CanvasNode>('POST', `/api/nodes/${nodeId}/select-version`, { version_id: versionId }),
     syncAsset: (nodeId: string) => request<{ asset: Asset; node: CanvasNode; duplicate: boolean }>('POST', `/api/nodes/${nodeId}/sync-asset`, {}),
+    syncAssets: (canvasId: string, nodeIds?: string[]) =>
+      request<{ created: Asset[]; duplicated: number; skipped: { node_id: string; title: string | null; reason: string }[]; total: number }>(
+        'POST',
+        `/api/canvases/${canvasId}/sync-assets`,
+        { node_ids: nodeIds },
+      ),
     batch: (canvasId: string, nodeIds: string[], clientRequestId: string, forceStale = false) =>
       request<{ quote: { count: number; eta_sec: number; cost: number; gpu_sec: number; skipped: number }; tasks: TaskView[]; skipped: { node_id: string; reason: string }[] }>(
         'POST',

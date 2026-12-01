@@ -1,14 +1,26 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Asset, AssetDetail, AssetUsage, Character, CharacterSummary, Tag } from '../../shared/types.ts';
+import type {
+  Asset,
+  AssetDetail,
+  AssetLineage,
+  AssetLineageNode,
+  AssetLineageRef,
+  AssetLineageSource,
+  AssetUsage,
+  Character,
+  CharacterSummary,
+  NodeData,
+  Tag,
+} from '../../shared/types.ts';
 import { ASPECT_RATIOS, DEMO_MODEL, MODELS } from '../../shared/constants.ts';
 import { ensureProjectDirs, projectDir, toPosix } from '../config.ts';
 import { extractFrame, imageMeta, makeThumbnail, mediaReady, probeVideo } from '../media.ts';
 import { all, db, get, getProjectRow, listProjectIds, run, updateProjectJson } from '../db.ts';
 import { delRoute, getRoute, patchRoute, postRoute } from '../http.ts';
 import { publish } from '../events.ts';
-import { ApiError, badRequest, fileSize, hashText, now, uid } from '../util.ts';
+import { ApiError, badRequest, fileSize, hashText, now, safeJson, uid } from '../util.ts';
 import { enqueueTask } from '../tasks.ts';
 
 const ALLOWED_EXT: Record<string, { kind: Asset['kind']; mime: string }> = {
@@ -129,6 +141,71 @@ function findVoiceAsset(projectId: string, assetId: string | null | undefined): 
     assetId,
     projectId,
   ) ?? null;
+}
+
+function toLineageRef(asset: Asset): AssetLineageRef {
+  return {
+    id: asset.id,
+    name: asset.name,
+    kind: asset.kind,
+    category: asset.category ?? null,
+    thumb_path: asset.thumb_path ?? null,
+    file_path: asset.file_path,
+  };
+}
+
+/** 资产血缘：上游来源（画布节点产物）、父/子衍生链、引用它的画布节点 */
+function lineageOf(projectId: string, asset: Asset): AssetLineage {
+  const database = db(projectId);
+  const source = get<AssetLineageSource>(
+    database,
+    `SELECT c.id AS canvas_id, c.name AS canvas_name, n.id AS node_id, n.type AS node_type,
+            n.title AS node_title, v.id AS version_id, v.created_at AS created_at
+       FROM node_version v
+       JOIN node   n ON n.id = v.node_id
+       JOIN canvas c ON c.id = n.canvas_id
+      WHERE v.asset_id = ?
+      ORDER BY v.created_at
+      LIMIT 1`,
+    asset.id,
+  ) ?? null;
+
+  const parents: AssetLineageRef[] = [];
+  const seen = new Set<string>([asset.id]);
+  let cursor = asset.parent_asset_id ?? null;
+  while (cursor && parents.length < 8 && !seen.has(cursor)) {
+    seen.add(cursor);
+    const row = get<Asset>(database, "SELECT * FROM asset WHERE id = ? AND status = 'active'", cursor);
+    if (!row) break;
+    parents.push(toLineageRef(row));
+    cursor = row.parent_asset_id ?? null;
+  }
+
+  const children = all<Asset>(
+    database,
+    "SELECT * FROM asset WHERE parent_asset_id = ? AND status = 'active' ORDER BY created_at",
+    asset.id,
+  ).map(toLineageRef);
+
+  // data_json 里存了 asset_id 的节点就是画布上的引用方；先 LIKE 粗筛再按 JSON 精确过滤
+  const candidates = all<AssetLineageNode & { data_json: string }>(
+    database,
+    `SELECT c.id AS canvas_id, c.name AS canvas_name, n.id AS node_id, n.type AS node_type,
+            n.title AS node_title, n.data_json AS data_json
+       FROM node n
+       JOIN canvas c ON c.id = n.canvas_id
+      WHERE c.project_id = ? AND n.data_json LIKE ?`,
+    projectId,
+    `%${asset.id}%`,
+  );
+  const canvasNodes: AssetLineageNode[] = candidates
+    .filter((row) => {
+      const data = safeJson<NodeData>(row.data_json, {});
+      return data.asset_id === asset.id || data.source_asset_id === asset.id;
+    })
+    .map(({ canvas_id, canvas_name, node_id, node_type, node_title }) => ({ canvas_id, canvas_name, node_id, node_type, node_title }));
+
+  return { source, parents, children, canvas_nodes: canvasNodes };
 }
 
 export function registerAssetRoutes(): void {
@@ -487,8 +564,14 @@ export function registerAssetRoutes(): void {
       versions_count: Number(
         get<{ n: number }>(db(projectId), 'SELECT COUNT(*) AS n FROM node_version WHERE asset_id = ?', asset.id)?.n ?? 0,
       ),
+      lineage: lineageOf(projectId, asset),
     };
     return detail;
+  });
+
+  getRoute('/api/assets/:assetId/lineage', ({ params }) => {
+    const { projectId, asset } = findAsset(params.assetId);
+    return lineageOf(projectId, asset);
   });
 
   patchRoute('/api/assets/:assetId', ({ params, body }) => {

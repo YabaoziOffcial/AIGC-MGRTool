@@ -205,6 +205,61 @@ function estimateNodes(projectId: string, nodes: CanvasNode[]): { count: number;
   return { count: nodes.length, eta_sec: Math.round(eta), cost: Number(cost.toFixed(2)), gpu_sec: Math.round(gpu), total_seconds: totalSeconds };
 }
 
+/** 会产出可入库文件（图片 / 视频）的节点类型 */
+const ASSET_NODE_TYPES: NodeType[] = ['image', 'video', 'upscale', 'inpaint', 'extract'];
+
+/** 把节点当前选中版本落成资产；已入库过则直接返回已有资产。 */
+function syncVersionToAsset(projectId: string, node: CanvasNode, version: NodeVersion): { asset: Asset; duplicate: boolean } {
+  const database = db(projectId);
+  if (version.asset_id) {
+    const existing = get<Asset>(database, 'SELECT * FROM asset WHERE id = ?', version.asset_id);
+    if (existing) return { asset: existing, duplicate: true };
+  }
+  const data = safeJson<NodeData>(node.data_json, {});
+  const assetId = uid('ast_');
+  const t = now();
+  const bytes = (() => {
+    try {
+      return fs.statSync(path.join(projectDir(projectId), version.file_path)).size;
+    } catch {
+      return 0;
+    }
+  })();
+  // 血缘：拖入资产的节点衍生出的产物，记到 parent_asset_id
+  const sourceAssetId = data.source_asset_id ?? data.asset_id ?? null;
+  const parentAssetId = sourceAssetId && sourceAssetId !== assetId ? sourceAssetId : null;
+  run(
+    database,
+    `INSERT INTO asset (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash,
+      source, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, 'canvas', ?, NULL, ?, ?, ?, 'active', ?, ?)`,
+    assetId,
+    projectId,
+    version.kind,
+    node.title ?? '画布产物',
+    version.file_path,
+    version.thumb_path ?? version.file_path,
+    version.kind === 'video' ? Number(data.duration_sec ?? 5) * 1000 : null,
+    bytes,
+    data.prompt ?? null,
+    data.model_key ?? null,
+    version.params_json,
+    parentAssetId,
+    t,
+    t,
+  );
+  let tag = get<{ id: string }>(database, 'SELECT id FROM tag WHERE project_id = ? AND name = ?', projectId, '画布');
+  if (!tag) {
+    const tagId = uid('tag_');
+    run(database, 'INSERT INTO tag (id, project_id, name, color) VALUES (?, ?, ?, ?)', tagId, projectId, '画布', '#a48bff');
+    tag = { id: tagId };
+  }
+  run(database, 'INSERT OR IGNORE INTO asset_tag (asset_id, tag_id) VALUES (?, ?)', assetId, tag.id);
+  run(database, 'UPDATE node_version SET asset_id = ? WHERE id = ?', assetId, version.id);
+  publish({ type: 'asset', project_id: projectId, asset_id: assetId });
+  return { asset: get<Asset>(database, 'SELECT * FROM asset WHERE id = ?', assetId) as Asset, duplicate: false };
+}
+
 export function registerCanvasRoutes(): void {
   getRoute('/api/projects/:id/canvases', ({ params }) => {
     return all<Canvas & { node_count: number }>(
@@ -682,53 +737,47 @@ export function registerCanvasRoutes(): void {
     const database = db(projectId);
     const version = get<NodeVersion>(database, 'SELECT * FROM node_version WHERE node_id = ? AND selected = 1', node.id);
     if (!version) throw badRequest('该节点还没有可同步的产物', 'version');
-    if (version.asset_id) {
-      const existing = get<Asset>(database, 'SELECT * FROM asset WHERE id = ?', version.asset_id);
-      if (existing) return { asset: existing, node: nodeView(projectId, node), duplicate: true };
-    }
-    const data = safeJson<NodeData>(node.data_json, {});
-    const assetId = uid('ast_');
-    const t = now();
-    const bytes = (() => {
-      try {
-        return fs.statSync(path.join(projectDir(projectId), version.file_path)).size;
-      } catch {
-        return 0;
-      }
-    })();
-    run(
-      database,
-      `INSERT INTO asset (id, project_id, kind, name, file_path, thumb_path, width, height, duration_ms, file_size, content_hash,
-        source, prompt, negative_prompt, model_key, params_json, parent_asset_id, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, NULL, 'canvas', ?, NULL, ?, ?, NULL, 'active', ?, ?)`,
-      assetId,
-      projectId,
-      version.kind,
-      node.title ?? '画布产物',
-      version.file_path,
-      version.thumb_path ?? version.file_path,
-      version.kind === 'video' ? Number(data.duration_sec ?? 5) * 1000 : null,
-      bytes,
-      data.prompt ?? null,
-      data.model_key ?? null,
-      version.params_json,
-      t,
-      t,
-    );
-    let tag = get<{ id: string }>(database, 'SELECT id FROM tag WHERE project_id = ? AND name = ?', projectId, '画布');
-    if (!tag) {
-      const tagId = uid('tag_');
-      run(database, 'INSERT INTO tag (id, project_id, name, color) VALUES (?, ?, ?, ?)', tagId, projectId, '画布', '#a48bff');
-      tag = { id: tagId };
-    }
-    run(database, 'INSERT OR IGNORE INTO asset_tag (asset_id, tag_id) VALUES (?, ?)', assetId, tag.id);
-    run(database, 'UPDATE node_version SET asset_id = ? WHERE id = ?', assetId, version.id);
-    publish({ type: 'asset', project_id: projectId, asset_id: assetId });
+    const { asset, duplicate } = syncVersionToAsset(projectId, node, version);
     return {
-      asset: get<Asset>(database, 'SELECT * FROM asset WHERE id = ?', assetId),
+      asset,
       node: nodeView(projectId, get<CanvasNode>(database, 'SELECT * FROM node WHERE id = ?', node.id) as CanvasNode),
-      duplicate: false,
+      duplicate,
     };
+  });
+
+  /** 批量入库：把画布上（或选中的）节点的当前版本一次性落进资产库 */
+  postRoute('/api/canvases/:canvasId/sync-assets', ({ params, body }) => {
+    const { projectId, canvas } = findCanvas(params.canvasId);
+    const input = (body ?? {}) as { node_ids?: string[] };
+    const database = db(projectId);
+    const ids = input.node_ids?.length
+      ? input.node_ids
+      : all<{ id: string }>(database, 'SELECT id FROM node WHERE canvas_id = ?', canvas.id).map((row) => row.id);
+    const created: Asset[] = [];
+    const skipped: { node_id: string; title: string | null; reason: string }[] = [];
+    let duplicated = 0;
+    for (const id of ids) {
+      const node = get<CanvasNode>(database, 'SELECT * FROM node WHERE id = ? AND canvas_id = ?', id, canvas.id);
+      if (!node) continue;
+      if (!ASSET_NODE_TYPES.includes(node.type)) {
+        skipped.push({ node_id: node.id, title: node.title, reason: '该节点类型不产出文件' });
+        continue;
+      }
+      const data = safeJson<NodeData>(node.data_json, {});
+      if (data.mode === 'upload' && data.asset_id) {
+        skipped.push({ node_id: node.id, title: node.title, reason: '节点直接引用已有资产' });
+        continue;
+      }
+      const version = get<NodeVersion>(database, 'SELECT * FROM node_version WHERE node_id = ? AND selected = 1', node.id);
+      if (!version) {
+        skipped.push({ node_id: node.id, title: node.title, reason: '还没有产物' });
+        continue;
+      }
+      const result = syncVersionToAsset(projectId, node, version);
+      if (result.duplicate) duplicated += 1;
+      else created.push({ ...result.asset, tags: [] });
+    }
+    return { created, duplicated, skipped, total: created.length + duplicated + skipped.length };
   });
 
   postRoute('/api/canvases/:canvasId/batch', ({ params, body }) => {

@@ -105,6 +105,17 @@ function autoLayoutPositions(nodes: CanvasNode[], edges: CanvasEdge[]): { id: st
   return positions;
 }
 
+/** 资源面板的分类筛选 */
+const RES_CATEGORIES: { key: string; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'character', label: '角色' },
+  { key: 'scene', label: '场景' },
+  { key: 'prop', label: '道具' },
+  { key: 'style', label: '风格' },
+  { key: 'voice', label: '音色' },
+  { key: 'other', label: '其他' },
+];
+
 export function CanvasPage({ project, query }: { project: ProjectSummary; query: URLSearchParams }) {
   const toast = useApp((s) => s.toast);
   const nodeVersion = useApp((s) => s.versions.node);
@@ -124,6 +135,8 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [resourcesOpen, setResourcesOpen] = useState(true);
+  const [resQuery, setResQuery] = useState('');
+  const [resCategory, setResCategory] = useState<string>('all');
   const [batchOpen, setBatchOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [newCanvasOpen, setNewCanvasOpen] = useState(false);
@@ -172,6 +185,17 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   }, [graph.data?.canvas.id]);
 
   const assets = useAsync(() => api.assets.list(project.id), [project.id, assetVersion]);
+
+  /** 资源面板里按分类 + 关键词过滤后的资产 */
+  const resAssets = useMemo(() => {
+    const list = assets.data ?? [];
+    const q = resQuery.trim().toLowerCase();
+    return list.filter((asset) => {
+      if (resCategory !== 'all' && (asset.category ?? 'other') !== resCategory) return false;
+      if (!q) return true;
+      return (asset.name ?? '').toLowerCase().includes(q) || (asset.prompt ?? '').toLowerCase().includes(q);
+    });
+  }, [assets.data, resQuery, resCategory]);
 
   const liveTasks = useMemo(() => {
     const map = new Map<string, TaskView>();
@@ -757,10 +781,29 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
     if (!asset) return;
     await createNode(asset.kind === 'video' ? 'video' : 'image', x, y, {
       asset_id: asset.id,
+      // 记血缘：这个节点的产物若入库，parent_asset_id 指向源资产
+      source_asset_id: asset.id,
       mode: 'upload',
       prompt: asset.prompt ?? '',
       ratio: '16:9',
     });
+  };
+
+  /** 批量入库：把画布上（有选中则只处理选中）的节点产物一次性同步到资产库 */
+  const syncAllAssets = async () => {
+    if (!canvasId) return;
+    const ids = selected.size ? [...selected] : undefined;
+    try {
+      const result = await api.canvases.syncAssets(canvasId, ids);
+      useApp.getState().bump('asset');
+      refresh();
+      const parts = [`新增 ${result.created.length} 个`];
+      if (result.duplicated) parts.push(`已存在 ${result.duplicated} 个`);
+      if (result.skipped.length) parts.push(`跳过 ${result.skipped.length} 个`);
+      toast(`入库完成：${parts.join(' · ')}`, result.created.length ? 'ok' : 'warn');
+    } catch (err) {
+      toast((err as Error).message, 'err');
+    }
   };
 
   const nudgeSelected = (dx: number, dy: number) => {
@@ -1073,12 +1116,37 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
               <span>资源</span>
               <span className="dim">拖到画布即引用</span>
             </div>
+            <div className="cv-res-search">
+              <input
+                className="input"
+                placeholder="搜索名称 / 提示词"
+                value={resQuery}
+                onChange={(e) => setResQuery(e.target.value)}
+              />
+            </div>
+            <div className="cv-res-filters">
+              {RES_CATEGORIES.map((item) => (
+                <button
+                  key={item.key}
+                  className={classNames('chip', resCategory === item.key && 'active')}
+                  onClick={() => setResCategory(item.key)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
             <div className="cv-res-tabs">
-              <span className="badge run">{assets.data?.length ?? 0} 个资产</span>
+              <span className="badge run">
+                {resAssets.length}
+                {resAssets.length === (assets.data?.length ?? 0) ? '' : ` / ${assets.data?.length ?? 0}`} 个资产
+              </span>
+              <button className="btn sm ghost" onClick={() => void syncAllAssets()} title="把画布节点产物批量同步到资产库">
+                <Layers size={12} /> {selected.size ? '入库选中' : '全部入库'}
+              </button>
               <button className="btn sm ghost" onClick={() => navigate(projectPath(project.id, 'assets'))}>管理</button>
             </div>
             <div className="cv-res-grid">
-              {(assets.data ?? []).map((asset) => (
+              {resAssets.map((asset) => (
                 <button
                   key={asset.id}
                   className="cv-res-item"
@@ -1094,7 +1162,11 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
                   <span className="ellipsis">{asset.name}</span>
                 </button>
               ))}
-              {!assets.data?.length ? <div className="dim" style={{ padding: 14, fontSize: 11.5 }}>还没有资产</div> : null}
+              {!resAssets.length ? (
+                <div className="dim" style={{ padding: 14, fontSize: 11.5 }}>
+                  {assets.data?.length ? '没有符合条件的资产' : '还没有资产'}
+                </div>
+              ) : null}
             </div>
             <div className="cv-import">
               <label className="btn sm ghost block">
