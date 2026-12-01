@@ -221,10 +221,12 @@ CREATE TABLE IF NOT EXISTS node_version (
   thumb_path TEXT,
   params_json TEXT,
   asset_id   TEXT REFERENCES asset(id) ON DELETE SET NULL,
+  batch_id   TEXT,
   selected   INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_nodever_node ON node_version(node_id, created_at);
+-- idx_nodever_batch 在 db.ts 的补列迁移之后创建（旧库没有 batch_id 列时不能先建索引）
 
 -- ───────────────────────── 任务 ─────────────────────────
 CREATE TABLE IF NOT EXISTS task (

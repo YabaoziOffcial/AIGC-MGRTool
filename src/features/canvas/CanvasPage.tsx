@@ -612,11 +612,13 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const generateNode = async (node: CanvasNode) => {
     const data = readData(node.data_json);
     try {
-      await api.canvases.generate(node.id, {
+      const result = await api.canvases.generate(node.id, {
         client_request_id: randomRequestId(),
         prompt: typeof data.prompt === 'string' ? data.prompt : undefined,
+        count: Number(data.count ?? 1),
       });
-      toast('已提交生成，进度可在节点上查看', 'ok');
+      const n = result.tasks?.length ?? 1;
+      toast(n > 1 ? `已提交 ${n} 张，生成后自动成组` : '已提交生成，进度可在节点上查看', 'ok');
     } catch (err) {
       toast((err as Error).message, 'err');
     }
@@ -1073,6 +1075,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
             onViewport={persistViewport}
             onSelect={setSelected}
             onOpenNode={(node) => setDrawerId(node.id)}
+            onSelectVersion={(node, versionId) => void selectVersion(node, versionId)}
             onMoveNodes={moveNodes}
             onCreateAt={(x, y) => setPicker({ x, y })}
             onConnect={connectNodes}
@@ -1255,6 +1258,7 @@ function NodeDrawer({
   const [model, setModel] = useState('demo-img');
   const [duration, setDuration] = useState(5);
   const [seed, setSeed] = useState('');
+  const [count, setCount] = useState(1);
   const data = readData(node?.data_json);
   const versions = node?.versions ?? [];
   const selected = versions.find((v) => v.selected === 1) ?? versions[0] ?? null;
@@ -1268,6 +1272,7 @@ function NodeDrawer({
     setModel(String(readData(node.data_json).model_key ?? (node.type === 'video' ? 'demo-vid' : 'demo-img')));
     setDuration(Number(readData(node.data_json).duration_sec ?? 5));
     setSeed(String(readData(node.data_json).seed ?? ''));
+    setCount(Number(readData(node.data_json).count ?? 1));
   }, [node?.id]);
 
   if (!node) return null;
@@ -1352,6 +1357,23 @@ function NodeDrawer({
                   {ASPECT_RATIOS.map((r) => <option key={r.key} value={r.key}>{r.key}</option>)}
                 </select>
               </Field>
+              {!isVideo ? (
+                <Field label="张数（多图组）">
+                  <select
+                    className="select"
+                    value={count}
+                    onChange={(e) => {
+                      const next = Number(e.target.value);
+                      setCount(next);
+                      onUpdateData({ count: next });
+                    }}
+                  >
+                    {[1, 2, 3, 4].map((n) => (
+                      <option key={n} value={n}>{n} 张</option>
+                    ))}
+                  </select>
+                </Field>
+              ) : null}
               {isVideo ? (
                 <Field label={`时长 ${duration}s`}>
                   <input

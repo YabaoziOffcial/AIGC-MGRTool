@@ -63,8 +63,18 @@ function findGroup(groupId: string): { projectId: string; group: NodeGroup; canv
 
 function nodeView(projectId: string, node: CanvasNode): CanvasNode {
   const database = db(projectId);
-  const versions = all<NodeVersion>(database, 'SELECT * FROM node_version WHERE node_id = ? ORDER BY created_at DESC', node.id);
+  const versions = all<NodeVersion>(
+    database,
+    'SELECT * FROM node_version WHERE node_id = ? ORDER BY created_at DESC',
+    node.id,
+  );
   const selected = versions.find((v) => v.selected === 1) ?? versions[0] ?? null;
+  // 多图组：取出与当前版本同一批次的所有图，按生成顺序排列
+  const batchVersions = selected?.batch_id
+    ? versions.filter((v) => v.batch_id === selected.batch_id).sort((a, b) => a.created_at - b.created_at)
+    : selected
+      ? [selected]
+      : [];
   const data = safeJson<NodeData>(node.data_json, {});
   const asset = data.asset_id
     ? (get<Asset>(database, "SELECT * FROM asset WHERE id = ? AND status = 'active'", data.asset_id) ?? null)
@@ -73,6 +83,7 @@ function nodeView(projectId: string, node: CanvasNode): CanvasNode {
     ...node,
     versions,
     selected_version: selected,
+    batch_versions: batchVersions,
     active_task: activeTaskFor(database, 'node', node.id),
     asset: asset ?? null,
   };
@@ -598,8 +609,8 @@ export function registerCanvasRoutes(): void {
     for (const version of versions) {
       run(
         database,
-        `INSERT INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, selected, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, batch_id, selected, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         uid('nver_'),
         id,
         version.kind,
@@ -607,6 +618,7 @@ export function registerCanvasRoutes(): void {
         version.thumb_path,
         version.params_json,
         version.asset_id,
+        version.batch_id ?? null,
         version.selected,
         t,
       );
@@ -666,12 +678,24 @@ export function registerCanvasRoutes(): void {
     if (!taskType) throw badRequest('该节点类型不参与生成', 'type');
     const project = getProjectRow(projectId);
     if (!project) throw new ApiError(404, 'NOT_FOUND', '项目不存在');
-    const input = (body ?? {}) as { client_request_id?: string; model_key?: string; prompt?: string; ratio?: string; seed?: number; duration_sec?: number };
+    const input = (body ?? {}) as {
+      client_request_id?: string;
+      model_key?: string;
+      prompt?: string;
+      ratio?: string;
+      seed?: number;
+      duration_sec?: number;
+      count?: number;
+    };
     if (!input.client_request_id) throw badRequest('缺少 client_request_id（幂等键）', 'client_request_id');
     const data = safeJson<NodeData>(node.data_json, {});
     const active = activeTaskFor(db(projectId), 'node', node.id);
     if (active?.status === 'running') throw new ApiError(409, 'TASK_RUNNING', '该节点正在生成中');
     const isVideo = taskType === 'video_gen';
+    // 多图组：一次生成 N 张（视频只出 1 条，避免成本失控）
+    const count = isVideo ? 1 : Math.min(4, Math.max(1, Math.floor(Number(input.count ?? 1)) || 1));
+    const batchId = count > 1 ? uid('bat_') : null;
+    const baseSeed = Number(input.seed ?? data.seed ?? 0) || Math.floor(Math.random() * 900000) + 1000;
     const modelKey = String(input.model_key ?? data.model_key ?? (isVideo ? project.default_video_model : project.default_image_model) ?? DEMO_MODEL.image);
     const ratio = ASPECT_RATIOS.some((r) => r.key === input.ratio) ? (input.ratio as NodeData['ratio']) : (data.ratio ?? project.aspect_ratio);
     const prompt = nodePromptFromUpstream(projectId, node.id, String(input.prompt ?? data.prompt ?? node.title ?? '')).trim();
@@ -686,7 +710,7 @@ export function registerCanvasRoutes(): void {
       model_key: modelKey,
       ratio,
       duration_sec: isVideo ? duration : undefined,
-      seed: input.seed ?? data.seed ?? null,
+      seed: baseSeed,
       style_id: project.style_preset ?? null,
       source_asset_id: data.asset_id ?? upstreamVid?.asset_id ?? firstFrame?.asset_id ?? null,
       source_video_path: upstreamVid?.file_path ?? null,
@@ -699,18 +723,41 @@ export function registerCanvasRoutes(): void {
     // 记录提示词到节点
     const mergedData: NodeData = { ...data, prompt, model_key: modelKey, ratio, duration_sec: isVideo ? duration : data.duration_sec };
     run(db(projectId), 'UPDATE node SET data_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(mergedData), now(), node.id);
-    const { task, duplicate } = enqueueTask({
-      projectId,
-      type: taskType,
-      targetType: 'node',
-      targetId: node.id,
-      params: taskParams,
-      clientRequestId: input.client_request_id,
-    });
+    const queued: ReturnType<typeof toTaskView>[] = [];
+    let duplicate = false;
+    for (let i = 0; i < count; i += 1) {
+      const result = enqueueTask({
+        projectId,
+        type: taskType,
+        targetType: 'node',
+        targetId: node.id,
+        params: {
+          ...taskParams,
+          seed: baseSeed + i * 7919,
+          count,
+          batch_id: batchId,
+          variant_index: i,
+        },
+        clientRequestId: count > 1 ? `${input.client_request_id}#${i}` : input.client_request_id,
+      });
+      duplicate = duplicate || result.duplicate;
+      queued.push(toTaskView(projectId, project.name, result.task));
+    }
+    const baseQuote = estimateNodes(projectId, [node]);
+    const quote = {
+      ...baseQuote,
+      count: baseQuote.count * count,
+      eta_sec: baseQuote.eta_sec * count,
+      cost: Number((baseQuote.cost * count).toFixed(2)),
+      gpu_sec: baseQuote.gpu_sec * count,
+      total_seconds: (baseQuote.total_seconds ?? 0) * count,
+    };
     return {
-      task: toTaskView(projectId, project.name, task),
+      task: queued[0],
+      tasks: queued,
+      batch_id: batchId,
       duplicate,
-      quote: estimateNodes(projectId, [node]),
+      quote,
     };
   });
 

@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS node_version (
   thumb_path TEXT,
   params_json TEXT,
   asset_id   TEXT REFERENCES asset(id) ON DELETE SET NULL,
+  batch_id   TEXT,
   selected   INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );

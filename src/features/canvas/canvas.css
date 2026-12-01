@@ -265,6 +265,36 @@
   display: block;
   background: #0b0b10;
 }
+.canvas-node__batch {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 3px;
+  align-content: stretch;
+}
+.canvas-node__batch-item {
+  position: relative;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0b0b10;
+  cursor: pointer;
+  min-height: 0;
+}
+.canvas-node__batch-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.canvas-node__batch-item:hover {
+  border-color: rgba(124, 92, 255, 0.55);
+}
+.canvas-node__batch-item.active {
+  border-color: var(--accent, #7c5cff);
+  box-shadow: 0 0 0 1px rgba(124, 92, 255, 0.45);
+}
 .canvas-node__text {
   flex: 1;
   min-height: 0;

@@ -81,6 +81,7 @@ export function CanvasStage({
   onViewport,
   onSelect,
   onOpenNode,
+  onSelectVersion,
   onMoveNodes,
   onCreateAt,
   onConnect,
@@ -101,6 +102,8 @@ export function CanvasStage({
   onViewport: (next: Viewport) => void;
   onSelect: (ids: Set<string>) => void;
   onOpenNode: (node: CanvasNode) => void;
+  /** 多图组里点选某一张（设为当前） */
+  onSelectVersion: (node: CanvasNode, versionId: string) => void;
   onMoveNodes: (updates: { id: string; x: number; y: number }[]) => void;
   onCreateAt: (x: number, y: number) => void;
   onConnect: (srcId: string, dstId: string) => void;
@@ -482,11 +485,47 @@ export function CanvasStage({
                   {ICONS[meta.icon] ?? <ImageIcon size={13} />}
                 </span>
                 <b className="ellipsis">{node.title || meta.name}</b>
-                {node.versions && node.versions.length > 1 ? <span className="canvas-node__badge">{node.versions.length} 版</span> : null}
+                {node.batch_versions && node.batch_versions.length > 1 ? (
+                  <span className="canvas-node__badge">{node.batch_versions.length} 张组</span>
+                ) : node.versions && node.versions.length > 1 ? (
+                  <span className="canvas-node__badge">{node.versions.length} 版</span>
+                ) : null}
               </div>
               <div className="canvas-node__body">
                 {file ? (
-                  <img src={fileUrl(projectId, file)} alt="" draggable={false} loading="lazy" />
+                  node.batch_versions && node.batch_versions.length > 1 ? (
+                    <div
+                      className="canvas-node__batch"
+                      style={{
+                        gridTemplateColumns: `repeat(${node.batch_versions.length === 3 ? 3 : 2}, minmax(0, 1fr))`,
+                      }}
+                    >
+                      {node.batch_versions.map((item, index) => (
+                        <button
+                          key={item.id}
+                          className={classNames('canvas-node__batch-item', item.selected === 1 && 'active')}
+                          title={`第 ${index + 1} 张 · 单击设为当前`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectVersion(node, item.id);
+                          }}
+                          onDoubleClick={(e) => {
+                            e.stopPropagation();
+                            onOpenNode(node);
+                          }}
+                        >
+                          <img
+                            src={fileUrl(projectId, item.thumb_path ?? item.file_path)}
+                            alt=""
+                            draggable={false}
+                            loading="lazy"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <img src={fileUrl(projectId, file)} alt="" draggable={false} loading="lazy" />
+                  )
                 ) : node.type === 'text' ? (
                   <div className="canvas-node__text">{data.prompt ?? data.text ?? '双击编辑提示词'}</div>
                 ) : node.type === 'note' ? (

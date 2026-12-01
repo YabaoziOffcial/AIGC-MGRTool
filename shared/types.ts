@@ -324,6 +324,8 @@ export interface CanvasNode {
   updated_at: Millis;
   versions?: NodeVersion[];
   selected_version?: NodeVersion | null;
+  /** 当前选中版本所属多图组里的全部图片（组内多于 1 张时按网格渲染） */
+  batch_versions?: NodeVersion[];
   active_task?: Task | null;
   asset?: Asset | null;
 }
@@ -358,6 +360,8 @@ export interface NodeVersion {
   thumb_path: string | null;
   params_json: string | null;
   asset_id: ID | null;
+  /** 同一次生成的多张图共享同一个 batch_id（多图组） */
+  batch_id: string | null;
   selected: number;
   created_at: Millis;
 }
@@ -380,6 +384,8 @@ export interface NodeData {
   asset_id?: string;
   /** 衍生来源资产：本节点产物入库时记为 asset.parent_asset_id */
   source_asset_id?: string;
+  /** 多图组：一次生成几张（1–4，仅图片节点生效） */
+  count?: number;
   duration_sec?: number;
   ratio?: AspectRatio;
   model_key?: string;

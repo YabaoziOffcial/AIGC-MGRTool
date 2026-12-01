@@ -39,6 +39,13 @@ export function db(projectId: string): DatabaseSync {
   } catch {
     /* 列已存在 */
   }
+  // 多图组：同一次生成的多张图共享 batch_id（旧库先补列，再建索引）
+  try {
+    database.exec('ALTER TABLE node_version ADD COLUMN batch_id TEXT');
+  } catch {
+    /* 列已存在 */
+  }
+  database.exec('CREATE INDEX IF NOT EXISTS idx_nodever_batch ON node_version(batch_id)');
   for (const [column, type] of [
     ['category', 'TEXT'],
     ['role', 'TEXT'],

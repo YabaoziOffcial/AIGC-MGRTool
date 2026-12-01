@@ -217,7 +217,14 @@ export const api = {
     connect: (canvasId: string, srcId: string, dstId: string, dstPort: string) =>
       request<{ edge: { id: string }; replaced: number }>('POST', `/api/canvases/${canvasId}/edges`, { src_id: srcId, dst_id: dstId, dst_port: dstPort }),
     disconnect: (edgeId: string) => request<{ ok: boolean }>('DELETE', `/api/edges/${edgeId}`),
-    generate: (nodeId: string, input: GenerateNodeInput) => request<{ task: TaskView; duplicate: boolean; quote: { count: number; eta_sec: number; cost: number; gpu_sec: number } }>('POST', `/api/nodes/${nodeId}/generate`, input),
+    generate: (nodeId: string, input: GenerateNodeInput) =>
+      request<{
+        task: TaskView;
+        tasks: TaskView[];
+        batch_id: string | null;
+        duplicate: boolean;
+        quote: { count: number; eta_sec: number; cost: number; gpu_sec: number };
+      }>('POST', `/api/nodes/${nodeId}/generate`, input),
     selectVersion: (nodeId: string, versionId: string) => request<CanvasNode>('POST', `/api/nodes/${nodeId}/select-version`, { version_id: versionId }),
     syncAsset: (nodeId: string) => request<{ asset: Asset; node: CanvasNode; duplicate: boolean }>('POST', `/api/nodes/${nodeId}/sync-asset`, {}),
     syncAssets: (canvasId: string, nodeIds?: string[]) =>

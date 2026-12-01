@@ -44,6 +44,8 @@ export interface NodeParams {
   source_video_path?: string | null;
   extract_at?: 'first' | 'last';
   count?: number;
+  /** 多图组：同一次生成的多张图共享 */
+  batch_id?: string | null;
   demo?: boolean;
   force_error?: TaskErrorCode;
 }
@@ -621,14 +623,15 @@ async function finalizeWithAdapter(
         run(database, 'UPDATE node_version SET selected = 0 WHERE node_id = ?', node.id);
         run(
           database,
-          `INSERT INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, selected, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?)`,
+          `INSERT INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, batch_id, selected, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)`,
           versionId,
           node.id,
           finalKind,
           fileRel,
           thumbRel,
           JSON.stringify(snapshot),
+          params.batch_id ?? null,
           now(),
         );
         run(database, "UPDATE node SET status = 'done', updated_at = ? WHERE id = ?", now(), node.id);
@@ -1088,14 +1091,15 @@ async function finalizeTask(projectId: string, task: Task): Promise<void> {
         run(database, 'UPDATE node_version SET selected = 0 WHERE node_id = ?', node.id);
         run(
           database,
-          `INSERT INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, selected, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, 1, ?)`,
+          `INSERT INTO node_version (id, node_id, kind, file_path, thumb_path, params_json, asset_id, batch_id, selected, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, 1, ?)`,
           versionId,
           node.id,
           finalKind,
           fileRel,
           thumbRel,
           JSON.stringify({ ...params, seed, demo, frozen_at: now(), extracted }),
+          params.batch_id ?? null,
           now(),
         );
         run(database, "UPDATE node SET status = 'done', updated_at = ? WHERE id = ?", now(), node.id);
