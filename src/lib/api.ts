@@ -1,4 +1,6 @@
 import type {
+  AgentMessage,
+  AgentReply,
   AppBootstrap,
   AppSettings,
   Asset,
@@ -239,6 +241,12 @@ export const api = {
         `/api/canvases/${canvasId}/batch`,
         { node_ids: nodeIds, client_request_id: clientRequestId, force_stale: forceStale },
       ),
+  },
+
+  agent: {
+    status: () => request<{ mode: 'llm' | 'rule' }>('GET', '/api/agent/status'),
+    chat: (projectId: string, input: { messages: AgentMessage[]; canvas_id?: string | null }) =>
+      request<AgentReply>('POST', `/api/projects/${projectId}/agent/chat`, input),
   },
 
   exports: {

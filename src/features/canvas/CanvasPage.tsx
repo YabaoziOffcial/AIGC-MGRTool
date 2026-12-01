@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bot,
   Boxes,
   ChevronDown,
   Download,
@@ -25,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  AgentAction,
   Asset,
   Canvas,
   CanvasEdge,
@@ -43,6 +45,7 @@ import { navigate, projectPath } from '../../lib/router.ts';
 import { useApp } from '../../lib/store.ts';
 import { Badge, Drawer, Empty, Field, Modal, Progress, useConfirm } from '../../components/ui.tsx';
 import { CanvasStage, type Viewport } from './CanvasStage.tsx';
+import { AgentPanel } from './AgentPanel.tsx';
 import { quoteFor } from '../storyboard/utils.ts';
 import './canvas.css';
 
@@ -135,6 +138,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [resourcesOpen, setResourcesOpen] = useState(true);
+  const [agentOpen, setAgentOpen] = useState(true);
   const [resQuery, setResQuery] = useState('');
   const [resCategory, setResCategory] = useState<string>('all');
   const [batchOpen, setBatchOpen] = useState(false);
@@ -145,6 +149,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const viewTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clipboard = useRef<{ type: NodeType; title: string; data: Record<string, unknown>; w: number | null; h: number | null }[]>([]);
+  const lastAgentNode = useRef<CanvasNode | null>(null);
   const nudgeRef = useRef<{
     ids: string[];
     base: { id: string; x: number; y: number }[];
@@ -808,6 +813,51 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
     }
   };
 
+  /** 执行 Agent 拿到的动作（用画布现有 API 落地） */
+  const runAgentAction = async (action: AgentAction) => {
+    const center = centerViewport();
+    if (action.type === 'create_node') {
+      const created = await createNode(action.node_type, center.x, center.y, {
+        prompt: action.prompt ?? '',
+        mode: 'generate',
+        ...(action.count ? { count: action.count } : {}),
+      });
+      if (created) {
+        if (action.title) await applyNodePatch(created.id, { title: action.title.slice(0, 40) });
+        lastAgentNode.current = { ...created, title: action.title ?? created.title };
+      }
+      return created;
+    }
+    if (action.type === 'generate') {
+      const target =
+        (action.node_id ? mergedNodes.find((node) => node.id === action.node_id) : undefined) ??
+        (action.node_title ? mergedNodes.find((node) => (node.title ?? '') === action.node_title) : undefined) ??
+        lastAgentNode.current ??
+        [...mergedNodes].reverse().find((node) => node.type === 'image' || node.type === 'video');
+      if (!target) {
+        toast('没找到要生成的节点', 'err');
+        return null;
+      }
+      await generateNode(target);
+      return target;
+    }
+    if (action.type === 'sync_assets') {
+      await syncAllAssets();
+      return null;
+    }
+    if (action.type === 'auto_layout') {
+      await autoLayout();
+      return null;
+    }
+    if (action.type === 'open_node') {
+      const target = mergedNodes.find((node) => (node.title ?? '') === action.node_title);
+      if (target) setDrawerId(target.id);
+      else toast('没有找到这个节点', 'err');
+      return target ?? null;
+    }
+    return null;
+  };
+
   const nudgeSelected = (dx: number, dy: number) => {
     const ids = [...selected];
     if (!ids.length) return;
@@ -1027,6 +1077,9 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         <button className={classNames('icon-btn', resourcesOpen && 'active')} title="资源面板" onClick={() => setResourcesOpen((v) => !v)}>
           {resourcesOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
         </button>
+        <button className={classNames('icon-btn', agentOpen && 'active')} title="画布助手" onClick={() => setAgentOpen((v) => !v)}>
+          <Bot size={15} />
+        </button>
       </div>
 
       <div className="cv-body">
@@ -1189,6 +1242,15 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
               </label>
             </div>
           </aside>
+        ) : null}
+
+        {agentOpen ? (
+          <AgentPanel
+            projectId={project.id}
+            canvasId={canvasId}
+            onAction={runAgentAction}
+            onClose={() => setAgentOpen(false)}
+          />
         ) : null}
       </div>
 

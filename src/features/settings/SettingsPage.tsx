@@ -316,6 +316,9 @@ function ModelsTab() {
                 <Field label="视频模型 ID">
                   <input className="input" value={config.cloud_video_model} onChange={(e) => patchConfig({ cloud_video_model: e.target.value })} placeholder="例如 doubao-seedance-1-0-pro-250528" />
                 </Field>
+                <Field label="对话模型 ID（画布助手）">
+                  <input className="input" value={config.cloud_chat_model} onChange={(e) => patchConfig({ cloud_chat_model: e.target.value })} placeholder="留空默认 deepseek-chat" />
+                </Field>
               </div>
               <div className="row" style={{ gap: 8 }}>
                 <button className="btn sm" disabled={testing === 'cloud'} onClick={() => void runTest('cloud')}>

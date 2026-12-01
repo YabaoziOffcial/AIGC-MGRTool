@@ -484,7 +484,30 @@ export interface PublicModelConfig {
   cloud_enabled: boolean;
   cloud_image_model: string;
   cloud_video_model: string;
+  cloud_chat_model: string;
   cloud_api_key_set: boolean;
+}
+
+/* ───────────────────────── 画布 Agent ───────────────────────── */
+
+export interface AgentMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** Agent 产出的可执行动作，由前端用现有画布 API 执行 */
+export type AgentAction =
+  | { type: 'create_node'; node_type: 'text' | 'image' | 'video'; title?: string; prompt?: string; count?: number }
+  | { type: 'generate'; node_title?: string; node_id?: string }
+  | { type: 'sync_assets' }
+  | { type: 'auto_layout' }
+  | { type: 'open_node'; node_title?: string };
+
+export interface AgentReply {
+  reply: string;
+  actions: AgentAction[];
+  mode: 'llm' | 'rule';
+  error?: string;
 }
 
 export interface ModelsResponse {

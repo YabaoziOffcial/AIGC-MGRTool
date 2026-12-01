@@ -3,6 +3,7 @@ import { createServer } from './http.ts';
 import { logLine } from './logger.ts';
 import { SERVER_HOST, SERVER_PORT } from './config.ts';
 import { registerAssetRoutes } from './api/assets.ts';
+import { registerAgentRoutes } from './api/agent.ts';
 import { registerCanvasRoutes } from './api/canvas.ts';
 import { registerProjectRoutes } from './api/projects.ts';
 import { registerStoryboardRoutes } from './api/storyboard.ts';
@@ -13,6 +14,7 @@ registerSystemRoutes();
 registerProjectRoutes();
 registerStoryboardRoutes();
 registerAssetRoutes();
+registerAgentRoutes();
 registerCanvasRoutes();
 
 purgeDeletedProjects();

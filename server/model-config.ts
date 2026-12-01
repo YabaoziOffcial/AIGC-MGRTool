@@ -14,6 +14,7 @@ export interface ModelConfig {
   cloud_enabled: boolean;
   cloud_image_model: string;
   cloud_video_model: string;
+  cloud_chat_model: string;
   cloud_api_key: string;
 }
 
@@ -26,6 +27,7 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   cloud_enabled: false,
   cloud_image_model: '',
   cloud_video_model: '',
+  cloud_chat_model: '',
   cloud_api_key: '',
 };
 
@@ -63,6 +65,7 @@ export function patchModelConfig(patch: Partial<ModelConfig>): ModelConfig {
     'cloud_base_url',
     'cloud_image_model',
     'cloud_video_model',
+    'cloud_chat_model',
     'cloud_api_key',
   ];
   for (const key of strings) {
