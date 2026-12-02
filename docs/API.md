@@ -219,6 +219,18 @@ await fetch(`/api/projects/${pid}/assets/upload?name=${encodeURIComponent(file.n
 
 ---
 
+## 画布 Agent
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/agent/status` | `{mode: 'llm' \| 'rule'}`：是否已配置云端对话模型 |
+| POST | `/api/projects/:id/agent/chat` | `{messages: AgentMessage[], canvas_id?: string, node_id?: string}` → `{reply, actions, mode, error?}` |
+
+- 不传 `node_id`：全局画布助手，动作面向整张画布。
+- 传 `node_id`：节点级助手，规则模式默认只改/生成当前节点；前端会把缺省动作补上该 `node_id`。
+- 动作由前端用现有画布 API 执行，服务端只做理解与规划；`generate.count` 支持 1–4 张多图组。
+
+---
 ## 交付
 
 | 方法 | 路径 | 说明 |

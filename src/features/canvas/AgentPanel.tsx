@@ -45,7 +45,7 @@ export function actionLabel(action: AgentAction): string {
   }
 }
 
-function actionDetail(action: AgentAction): string {
+export function actionDetail(action: AgentAction): string {
   if (action.type === 'create_node') return action.prompt ? action.prompt.slice(0, 40) : '空节点';
   if (action.type === 'update_prompt') return action.prompt.slice(0, 40);
   if (action.type === 'connect') return `${action.from_title ?? '?'} → ${action.to_title ?? '?'}`;

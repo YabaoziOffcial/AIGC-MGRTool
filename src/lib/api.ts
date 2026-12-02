@@ -251,7 +251,7 @@ export const api = {
 
   agent: {
     status: () => request<{ mode: 'llm' | 'rule' }>('GET', '/api/agent/status'),
-    chat: (projectId: string, input: { messages: AgentMessage[]; canvas_id?: string | null }) =>
+    chat: (projectId: string, input: { messages: AgentMessage[]; canvas_id?: string | null; node_id?: string | null }) =>
       request<AgentReply>('POST', `/api/projects/${projectId}/agent/chat`, input),
   },
 

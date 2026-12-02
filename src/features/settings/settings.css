@@ -32,12 +32,12 @@
   color: var(--text);
 }
 .settings-nav-item.active {
-  background: rgba(124, 92, 255, 0.12);
-  border-color: rgba(124, 92, 255, 0.25);
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
   color: #fff;
 }
 .settings-nav-item.active svg {
-  color: #a48bff;
+  color: #c3c3cd;
 }
 .settings-content {
   min-width: 0;
@@ -124,14 +124,14 @@
   gap: 11px;
   padding: 13px 15px;
   border-radius: 12px;
-  background: linear-gradient(120deg, rgba(124, 92, 255, 0.1), rgba(34, 211, 238, 0.05));
-  border: 1px solid rgba(124, 92, 255, 0.2);
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.11);
   color: var(--text-2);
 }
 .models-banner svg {
   flex: 0 0 auto;
   margin-top: 2px;
-  color: #a48bff;
+  color: #c3c3cd;
 }
 .models-banner div {
   display: flex;
@@ -285,8 +285,8 @@
   align-items: center;
 }
 .roadmap-batch.next {
-  background: rgba(124, 92, 255, 0.14);
-  color: #b7a8ff;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cfcfd8;
 }
 .roadmap-batch.later {
   background: rgba(255, 255, 255, 0.05);
@@ -311,7 +311,7 @@
   align-items: center;
   gap: 16px;
   background:
-    radial-gradient(400px 160px at 80% 0%, rgba(124, 92, 255, 0.14), transparent 70%),
+    radial-gradient(400px 160px at 80% 0%, rgba(255, 255, 255, 0.08), transparent 70%),
     var(--panel);
 }
 .about-mark {
@@ -320,9 +320,9 @@
   border-radius: 14px;
   display: grid;
   place-items: center;
-  background: linear-gradient(140deg, #8f74ff, #5b3df5 60%, #22d3ee);
+  background: linear-gradient(140deg, #e9e9ef, #b9b9c4 60%, #a8a8b4);
   color: #fff;
-  box-shadow: 0 12px 28px rgba(124, 92, 255, 0.3);
+  box-shadow: 0 12px 28px rgba(255, 255, 255, 0.17);
 }
 .about-card h2 {
   font-size: 18px;

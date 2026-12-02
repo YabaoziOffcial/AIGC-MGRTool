@@ -365,7 +365,7 @@ export function registerCanvasRoutes(): void {
       id,
       canvas_id: canvas.id,
       name: input.name?.trim() || `分组 ${groupCount + 1}`,
-      color: input.color ?? '#7c5cff',
+      color: input.color ?? '#6b6b76',
       x: minX - 26,
       y: minY - 52,
       w: maxX - minX + 52,

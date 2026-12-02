@@ -19,9 +19,9 @@
   --text-2: #b9b9c8;
   --muted: #9090a2;
   --dim: #616172;
-  --accent: #7c5cff;
-  --accent-2: #22d3ee;
-  --accent-soft: rgba(124, 92, 255, 0.14);
+  --accent: #e9e9ef;
+  --accent-2: #a8a8b4;
+  --accent-soft: rgba(255, 255, 255, 0.08);
   --ok: #3ddc97;
   --warn: #f5b642;
   --err: #ff5c7a;
@@ -83,7 +83,7 @@ a {
 }
 
 ::selection {
-  background: rgba(124, 92, 255, 0.4);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 ::-webkit-scrollbar {
@@ -105,7 +105,7 @@ a {
 }
 
 :focus-visible {
-  outline: 2px solid rgba(124, 92, 255, 0.7);
+  outline: 2px solid rgba(255, 255, 255, 0.39);
   outline-offset: 2px;
 }
 
@@ -114,7 +114,7 @@ a {
   display: flex;
   height: 100vh;
   overflow: hidden;
-  background: radial-gradient(900px 480px at 78% -10%, rgba(124, 92, 255, 0.07), transparent 65%), var(--bg);
+  background: radial-gradient(900px 480px at 78% -10%, rgba(255, 255, 255, 0.04), transparent 65%), var(--bg);
 }
 
 .sidebar {
@@ -159,8 +159,8 @@ a {
   height: 26px;
   flex: 0 0 26px;
   border-radius: 8px;
-  background: linear-gradient(140deg, #8f74ff, #5b3df5 55%, #22d3ee 140%);
-  box-shadow: 0 6px 16px rgba(124, 92, 255, 0.35);
+  background: linear-gradient(140deg, #e9e9ef, #b9b9c4 55%, #a8a8b4 140%);
+  box-shadow: 0 6px 16px rgba(255, 255, 255, 0.19);
   display: grid;
   place-items: center;
   color: #fff;
@@ -206,7 +206,7 @@ a {
   height: 24px;
   flex: 0 0 24px;
   border-radius: 7px;
-  background: linear-gradient(135deg, #7c5cff, #22d3ee);
+  background: linear-gradient(135deg, #e9e9ef, #a8a8b4);
   display: grid;
   place-items: center;
   font-size: 11px;
@@ -270,12 +270,12 @@ a {
   color: var(--text);
 }
 .nav-item.active {
-  background: linear-gradient(90deg, rgba(124, 92, 255, 0.16), rgba(124, 92, 255, 0.04));
-  border-color: rgba(124, 92, 255, 0.26);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
+  border-color: rgba(255, 255, 255, 0.14);
   color: #fff;
 }
 .nav-item.active svg {
-  color: #a48bff;
+  color: #c3c3cd;
 }
 .nav-item .label {
   transition: opacity 0.15s;
@@ -390,7 +390,7 @@ a {
   transition: 0.15s;
 }
 .task-pill:hover {
-  border-color: rgba(124, 92, 255, 0.4);
+  border-color: rgba(255, 255, 255, 0.22);
   color: var(--text);
 }
 .task-pill .pulse {
@@ -402,7 +402,7 @@ a {
 }
 .task-pill .pulse.busy {
   background: var(--accent);
-  box-shadow: 0 0 0 4px rgba(124, 92, 255, 0.16);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.09);
   animation: pulse 1.6s infinite;
 }
 @keyframes pulse {
@@ -484,13 +484,13 @@ a {
   transform: none;
 }
 .btn.primary {
-  background: linear-gradient(140deg, #8666ff, #6b4af0);
-  border-color: #8b6cff;
+  background: linear-gradient(140deg, #dcdce4, #b9b9c4);
+  border-color: #cfcfd7;
   color: #fff;
-  box-shadow: 0 6px 18px rgba(124, 92, 255, 0.28);
+  box-shadow: 0 6px 18px rgba(255, 255, 255, 0.15);
 }
 .btn.primary:hover {
-  background: linear-gradient(140deg, #9375ff, #7757ff);
+  background: linear-gradient(140deg, #e4e4ea, #c9c9d2);
 }
 .btn.ghost {
   background: transparent;
@@ -547,8 +547,8 @@ a {
 }
 .icon-btn.active {
   background: var(--accent-soft);
-  color: #a48bff;
-  border-color: rgba(124, 92, 255, 0.3);
+  color: #c3c3cd;
+  border-color: rgba(255, 255, 255, 0.17);
 }
 .icon-btn.danger:hover {
   color: var(--err);
@@ -592,8 +592,8 @@ a {
 .textarea:focus,
 .select:focus {
   outline: none;
-  border-color: rgba(124, 92, 255, 0.6);
-  box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.33);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.07);
   background: var(--panel-2);
 }
 .input::placeholder,
@@ -694,8 +694,8 @@ input[type='checkbox'] {
   transition: 0.16s;
 }
 .switch.on {
-  background: rgba(124, 92, 255, 0.28);
-  border-color: rgba(124, 92, 255, 0.6);
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(255, 255, 255, 0.33);
 }
 .switch.on::after {
   left: 17px;
@@ -745,8 +745,8 @@ input[type='checkbox'] {
   color: var(--ok);
 }
 .badge.run {
-  background: rgba(124, 92, 255, 0.14);
-  color: #a48bff;
+  background: rgba(255, 255, 255, 0.08);
+  color: #c3c3cd;
 }
 .badge.warn {
   background: var(--warn-soft);
@@ -786,7 +786,7 @@ button.chip:hover {
   color: var(--text);
 }
 .chip.active {
-  border-color: rgba(124, 92, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.28);
   background: var(--accent-soft);
   color: #c9baff;
 }

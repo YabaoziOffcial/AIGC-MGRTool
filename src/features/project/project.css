@@ -58,7 +58,7 @@
   overflow: hidden;
 }
 .ov-stage:hover {
-  border-color: rgba(124, 92, 255, 0.4);
+  border-color: rgba(255, 255, 255, 0.22);
   transform: translateY(-1px);
 }
 .ov-stage.done {
@@ -79,8 +79,8 @@
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: rgba(124, 92, 255, 0.1);
-  color: #a48bff;
+  background: rgba(255, 255, 255, 0.06);
+  color: #c3c3cd;
   flex: 0 0 36px;
 }
 .ov-stage__text {

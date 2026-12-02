@@ -346,7 +346,7 @@ export function CanvasStage({
                 top: box.y,
                 width: box.w,
                 height: box.h,
-                borderColor: group.color ?? 'rgba(124,92,255,.3)',
+                borderColor: group.color ?? 'rgba(255,255,255,.18)',
               }}
             >
               <div

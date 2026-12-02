@@ -186,7 +186,7 @@
   stroke-dasharray: 6 5;
 }
 .canvas-edge.linking {
-  stroke: #a48bff;
+  stroke: #c3c3cd;
   stroke-dasharray: 4 4;
 }
 .canvas-node {
@@ -206,8 +206,8 @@
   border-color: #3a3a4a;
 }
 .canvas-node.selected {
-  border-color: rgba(124, 92, 255, 0.85);
-  box-shadow: 0 0 0 1px rgba(124, 92, 255, 0.5), 0 16px 40px rgba(0, 0, 0, 0.55);
+  border-color: rgba(255, 255, 255, 0.47);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28), 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 .canvas-node.stale {
   border-color: rgba(245, 182, 66, 0.65);
@@ -306,7 +306,7 @@
   padding: 0;
 }
 .canvas-node__item-actions button:hover {
-  background: rgba(124, 92, 255, 0.28);
+  background: rgba(255, 255, 255, 0.15);
   color: #fff;
 }
 .canvas-node__batch {
@@ -333,11 +333,11 @@
   display: block;
 }
 .canvas-node__batch-item:hover {
-  border-color: rgba(124, 92, 255, 0.55);
+  border-color: rgba(255, 255, 255, 0.30);
 }
 .canvas-node__batch-item.active {
-  border-color: var(--accent, #7c5cff);
-  box-shadow: 0 0 0 1px rgba(124, 92, 255, 0.45);
+  border-color: var(--accent, #e9e9ef);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
 .canvas-node__text {
   flex: 1;
@@ -432,8 +432,8 @@
   color: var(--ok);
 }
 .chip.run {
-  background: rgba(124, 92, 255, 0.16);
-  color: #a48bff;
+  background: rgba(255, 255, 255, 0.09);
+  color: #c3c3cd;
 }
 .chip.warn {
   background: rgba(245, 182, 66, 0.16);
@@ -464,12 +464,12 @@
 .canvas-port--out {
   right: -5px;
   cursor: crosshair;
-  border-color: rgba(124, 92, 255, 0.7);
+  border-color: rgba(255, 255, 255, 0.39);
   background: #2a2140;
 }
 .canvas-node.selected .canvas-port--out,
 .canvas-node:hover .canvas-port--out {
-  box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.18);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.10);
 }
 .canvas-node__toolbar {
   position: absolute;
@@ -501,8 +501,8 @@
 }
 .canvas-marquee {
   position: absolute;
-  border: 1px solid rgba(124, 92, 255, 0.7);
-  background: rgba(124, 92, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.39);
+  background: rgba(255, 255, 255, 0.04);
   pointer-events: none;
   z-index: 8;
 }
@@ -722,7 +722,7 @@
   text-overflow: ellipsis;
 }
 .cv-res-item:hover {
-  border-color: rgba(124, 92, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 .cv-agent {
   width: 320px;
@@ -764,8 +764,8 @@
   max-width: 96%;
 }
 .cv-agent__msg.user {
-  background: rgba(124, 92, 255, 0.16);
-  border: 1px solid rgba(124, 92, 255, 0.28);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   color: var(--text);
   align-self: flex-end;
   max-width: 92%;
@@ -798,8 +798,8 @@
 .cv-agent__confirm {
   margin: 0 10px 8px;
   padding: 8px 10px;
-  border: 1px solid rgba(124, 92, 255, 0.35);
-  background: rgba(124, 92, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  background: rgba(255, 255, 255, 0.04);
   border-radius: 9px;
   font-size: 11px;
 }
@@ -839,7 +839,7 @@
   font-size: 14px;
 }
 .split-preset:hover:not(:disabled) {
-  border-color: rgba(124, 92, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.28);
 }
 .split-preset:disabled {
   opacity: 0.6;
@@ -903,8 +903,8 @@
   padding: 0 4px;
 }
 .nd-version.active {
-  border-color: rgba(124, 92, 255, 0.8);
-  box-shadow: 0 0 0 1px rgba(124, 92, 255, 0.4);
+  border-color: rgba(255, 255, 255, 0.44);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 .nd-synced {
   position: absolute;
@@ -947,8 +947,8 @@
   color: var(--text-2);
 }
 .node-picker-item:hover {
-  border-color: rgba(124, 92, 255, 0.5);
-  background: rgba(124, 92, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.04);
 }
 .node-picker-icon {
   width: 30px;
@@ -982,14 +982,14 @@
 /* 分组框 */
 .canvas-group {
   position: absolute;
-  border: 1px dashed rgba(124, 92, 255, 0.32);
+  border: 1px dashed rgba(255, 255, 255, 0.18);
   border-radius: 16px;
-  background: rgba(124, 92, 255, 0.035);
+  background: rgba(255, 255, 255, 0.04);
   pointer-events: none;
 }
 .canvas-group.collapsed {
   border-style: solid;
-  background: rgba(124, 92, 255, 0.075);
+  background: rgba(255, 255, 255, 0.04);
 }
 .canvas-group__head {
   position: absolute;
@@ -1002,7 +1002,7 @@
   padding: 0 8px;
   border-radius: 9px;
   background: #15151d;
-  border: 1px solid rgba(124, 92, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   color: var(--text-2);
   font-size: 11px;
   pointer-events: auto;
@@ -1046,6 +1046,95 @@
   min-height: 72px;
   display: grid;
   place-items: center;
-  color: #b9a8ff;
-  background: radial-gradient(circle at 50% 30%, rgba(124, 92, 255, 0.22), rgba(10, 10, 16, 0.9));
+  color: #cfcfd8;
+  background: radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.12), rgba(10, 10, 16, 0.9));
+}
+
+/* 节点级 Agent 弹窗 */
+.node-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.node-agent__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 11.5px;
+}
+.node-agent__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+.node-agent__messages {
+  height: 330px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.014), transparent 50%), var(--bg-deep);
+}
+.node-agent__msg {
+  max-width: 86%;
+  padding: 9px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.node-agent__msg.assistant {
+  align-self: flex-start;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+.node-agent__msg.user {
+  align-self: flex-end;
+  background: var(--elevated-2);
+  border: 1px solid var(--line-2);
+  color: var(--text);
+}
+.node-agent__msg.pending {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+.node-agent__confirm {
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.node-agent__confirm ul {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.node-agent__quick {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.node-agent__input {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.node-agent__input textarea {
+  flex: 1;
+  min-height: 54px;
 }

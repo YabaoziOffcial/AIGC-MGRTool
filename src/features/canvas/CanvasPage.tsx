@@ -48,6 +48,7 @@ import { useApp } from '../../lib/store.ts';
 import { Badge, Drawer, Empty, Field, Modal, Progress, useConfirm } from '../../components/ui.tsx';
 import { CanvasStage, type Viewport } from './CanvasStage.tsx';
 import { AgentPanel } from './AgentPanel.tsx';
+import { NodeAgentModal } from './NodeAgentModal.tsx';
 import { quoteFor } from '../storyboard/utils.ts';
 import './canvas.css';
 
@@ -137,6 +138,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const [viewport, setViewport] = useState<Viewport>({ x: 80, y: 60, zoom: 0.8 });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [drawerId, setDrawerId] = useState<string | null>(null);
+  const [nodeAgentId, setNodeAgentId] = useState<string | null>(null);
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [resourcesOpen, setResourcesOpen] = useState(true);
@@ -857,7 +859,13 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         toast('没找到要生成的节点', 'err');
         return null;
       }
-      await generateNode(target);
+      let targetNode = target;
+      if (action.count) {
+        const nextData = { ...readData(target.data_json), count: action.count };
+        const updated = await applyNodePatch(target.id, { data_json: nextData });
+        if (updated) targetNode = updated;
+      }
+      await generateNode(targetNode);
       return target;
     }
     if (action.type === 'sync_assets') {
@@ -1212,7 +1220,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
             selected={selected}
             onViewport={persistViewport}
             onSelect={setSelected}
-            onOpenNode={(node) => setDrawerId(node.id)}
+            onOpenNode={(node) => setNodeAgentId(node.id)}
             onSelectVersion={(node, versionId) => void selectVersion(node, versionId)}
             onItemAction={(node, version, action) => void handleItemAction(node, version, action)}
             onMoveNodes={moveNodes}
@@ -1360,6 +1368,19 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
           />
         ) : null}
       </div>
+
+      <NodeAgentModal
+        open={Boolean(nodeAgentId)}
+        projectId={project.id}
+        canvasId={canvasId}
+        node={mergedNodes.find((node) => node.id === nodeAgentId) ?? null}
+        onClose={() => setNodeAgentId(null)}
+        onAction={runAgentAction}
+        onOpenDetails={() => {
+          if (nodeAgentId) setDrawerId(nodeAgentId);
+          setNodeAgentId(null);
+        }}
+      />
 
       <NodeDrawer
         projectId={project.id}
@@ -1794,8 +1815,8 @@ function Minimap({ nodes, viewport, stage, onJump }: { nodes: CanvasNode[]; view
             width={Math.max(4, (node.w ?? 240) * scale)}
             height={Math.max(3, (node.h ?? 200) * scale)}
             rx={2}
-            fill={node.status === 'stale' ? '#f5b64255' : node.status === 'failed' ? '#ff5c7a55' : node.status === 'done' ? '#3ddc9755' : '#7c5cff55'}
-            stroke={node.status === 'done' ? '#3ddc97' : '#7c5cff'}
+            fill={node.status === 'stale' ? '#bdb08a55' : node.status === 'failed' ? '#c08d9355' : node.status === 'done' ? '#9a9aa455' : '#6b6b7655'}
+            stroke={node.status === 'done' ? '#9a9aa4' : '#8a8a96'}
             strokeOpacity={0.5}
           />
         ))}
@@ -1804,8 +1825,8 @@ function Minimap({ nodes, viewport, stage, onJump }: { nodes: CanvasNode[]; view
           y={(view.y - minY) * scale + 4}
           width={Math.max(8, view.w * scale)}
           height={Math.max(6, view.h * scale)}
-          fill="rgba(124,92,255,.08)"
-          stroke="#7c5cff"
+          fill="rgba(255,255,255,.08)"
+          stroke="#c9c9d2"
           strokeWidth={1}
         />
       </svg>

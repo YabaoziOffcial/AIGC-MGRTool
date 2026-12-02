@@ -9,7 +9,7 @@ import type {
 
 export const APP_NAME = '叙光 Studio';
 export const APP_TAGLINE = '本地 AIGC 短剧制片台';
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 
 /** 演示引擎默认值：没有接入真实模型/API Key 时，也能把全链路跑通。 */
 export const DEMO_MODEL = {
@@ -229,20 +229,20 @@ export const NODE_TYPES: {
   h: number;
   shortcut?: string;
 }[] = [
-  { type: 'text', name: '提示词', description: '写好提示词，驱动下游出图/出片', accent: '#f5b642', icon: 'Type', w: 280, h: 150, shortcut: 'T' },
-  { type: 'image', name: '图片', description: '上传或 AI 生成图片，可切多版本', accent: '#7c5cff', icon: 'Image', w: 264, h: 260, shortcut: 'I' },
-  { type: 'video', name: '视频', description: '上传或 AI 生成视频片段', accent: '#22d3ee', icon: 'Video', w: 272, h: 250, shortcut: 'V' },
-  { type: 'upscale', name: '图片高清', description: '放大 2×/4×，细节增强', accent: '#3ddc97', icon: 'Sparkles', w: 250, h: 240 },
-  { type: 'inpaint', name: '局部重绘', description: '涂抹区域按提示词重画', accent: '#ff5c7a', icon: 'Brush', w: 260, h: 240 },
-  { type: 'extract', name: '视频抽帧', description: '取首帧/尾帧，回填分镜', accent: '#3ddc97', icon: 'Scissors', w: 250, h: 240 },
+  { type: 'text', name: '提示词', description: '写好提示词，驱动下游出图/出片', accent: '#b8b8c2', icon: 'Type', w: 280, h: 150, shortcut: 'T' },
+  { type: 'image', name: '图片', description: '上传或 AI 生成图片，可切多版本', accent: '#e2e2e8', icon: 'Image', w: 264, h: 260, shortcut: 'I' },
+  { type: 'video', name: '视频', description: '上传或 AI 生成视频片段', accent: '#a8a8b4', icon: 'Video', w: 272, h: 250, shortcut: 'V' },
+  { type: 'upscale', name: '图片高清', description: '放大 2×/4×，细节增强', accent: '#cfcfd8', icon: 'Sparkles', w: 250, h: 240 },
+  { type: 'inpaint', name: '局部重绘', description: '涂抹区域按提示词重画', accent: '#9a9aa6', icon: 'Brush', w: 260, h: 240 },
+  { type: 'extract', name: '视频抽帧', description: '取首帧/尾帧，回填分镜', accent: '#c4c4cc', icon: 'Scissors', w: 250, h: 240 },
   { type: 'note', name: '备注', description: '画布上的便签，不参与生成', accent: '#8b8b9a', icon: 'StickyNote', w: 240, h: 140 },
 ];
 
 export const ASSET_KIND_META: Record<string, { name: string; icon: string; accent: string }> = {
-  image: { name: '图片', icon: 'Image', accent: '#7c5cff' },
-  video: { name: '视频', icon: 'Video', accent: '#22d3ee' },
-  audio: { name: '声音', icon: 'AudioLines', accent: '#3ddc97' },
-  frame: { name: '帧图', icon: 'Film', accent: '#f5b642' },
+  image: { name: '图片', icon: 'Image', accent: '#e2e2e8' },
+  video: { name: '视频', icon: 'Video', accent: '#a8a8b4' },
+  audio: { name: '声音', icon: 'AudioLines', accent: '#c4c4cc' },
+  frame: { name: '帧图', icon: 'Film', accent: '#b8b8c2' },
   text: { name: '文本', icon: 'FileText', accent: '#8b8b9a' },
 };
 

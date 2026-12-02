@@ -8,7 +8,7 @@
  * 动作本身由前端用现有画布 API 执行，服务端只做「理解 + 规划」，不直接改画布。
  */
 import type { AgentAction, AgentMessage, AgentReply } from '../shared/types.ts';
-import { all, db } from './db.ts';
+import { all, db, get } from './db.ts';
 import { readModelConfig } from './model-config.ts';
 
 const CHAT_TIMEOUT_MS = 30000;
@@ -49,6 +49,97 @@ export function canvasContext(projectId: string, canvasId: string | null): strin
   }
 }
 
+/** 单个节点的上下文，给节点级 Agent 用 */
+export function nodeContext(projectId: string, nodeId: string | null): string {
+  if (!nodeId) return '';
+  try {
+    const database = db(projectId);
+    const node = get<{ id: string; type: string; title: string | null; status: string; data_json: string }>(
+      database,
+      'SELECT id, type, title, status, data_json FROM node WHERE id = ?',
+      nodeId,
+    );
+    if (!node) return '当前节点不存在（可能已被删除）。';
+    const data = safeJson<Record<string, unknown>>(node.data_json, {});
+    const versions = all<{ id: string; kind: string; batch_id: string | null; selected: number; created_at: number }>(
+      database,
+      'SELECT id, kind, batch_id, selected, created_at FROM node_version WHERE node_id = ? ORDER BY created_at DESC LIMIT 12',
+      node.id,
+    );
+    const selected = versions.find((version) => version.selected === 1) ?? versions[0] ?? null;
+    const neighbours = all<{ src_id: string; dst_id: string; src_title: string | null; dst_title: string | null; dst_port: string }>(
+      database,
+      `SELECT e.src_id, e.dst_id, s.title AS src_title, d.title AS dst_title, e.dst_port
+         FROM edge e
+         LEFT JOIN node s ON s.id = e.src_id
+         LEFT JOIN node d ON d.id = e.dst_id
+        WHERE e.src_id = ? OR e.dst_id = ?
+        LIMIT 12`,
+      node.id,
+      node.id,
+    );
+    const prompt = typeof data.prompt === 'string' ? data.prompt : typeof data.text === 'string' ? data.text : '';
+    return [
+      `当前聚焦节点：${node.title ?? '未命名'}（${node.type} / ${node.status}），node_id=${node.id}。`,
+      prompt ? `节点提示词：${prompt.slice(0, 600)}` : '节点还没有提示词。',
+      selected ? `已有 ${versions.length} 个版本，当前版本是 ${selected.kind}${selected.batch_id ? '（多图组）' : ''}。` : '还没有生成版本。',
+      neighbours.length
+        ? `相邻节点：${neighbours.map((edge) => `${edge.src_title ?? edge.src_id} → ${edge.dst_title ?? edge.dst_id}（${edge.dst_port}）`).join('；')}`
+        : '没有连线。',
+      '用户是在和这个节点对话：默认只修改/生成这个节点；除非用户明确说别的节点。',
+    ].join('\n');
+  } catch {
+    return '节点信息读取失败。';
+  }
+}
+
+function nodeRuleReply(text: string, projectId: string, nodeId: string | null): AgentReply {
+  const node = nodeId
+    ? get<{ id: string; type: string; title: string | null; data_json: string }>(db(projectId), 'SELECT id, type, title, data_json FROM node WHERE id = ?', nodeId)
+    : null;
+  if (!node) return { reply: '这个节点已经不存在了。', actions: [], mode: 'rule' };
+  const title = node.title ?? '未命名节点';
+  const raw = String(text ?? '').trim();
+  const promptMatch = /(?:提示词|prompt)\s*(?:改成|换成|改为|设为|更新为|替换为)[：:\s]*([\s\S]+)/i.exec(raw);
+  if (promptMatch?.[1]?.trim()) {
+    const prompt = promptMatch[1].trim();
+    return {
+      reply: `把「${title}」的提示词改成：${prompt.slice(0, 60)}`,
+      actions: [{ type: 'update_prompt', node_id: node.id, prompt }],
+      mode: 'rule',
+    };
+  }
+  if (/(删除|删掉|移除)/.test(raw)) {
+    return { reply: `删除当前节点「${title}」。`, actions: [{ type: 'delete_node', node_id: node.id }], mode: 'rule' };
+  }
+  const retry = /(重新生成|重生成|重跑|再生成|再来一|换一版|换一张|再出)/.test(raw);
+  if (/(生成|出图|出片|画一|画张|做一张|来一张)/.test(raw) || retry) {
+    const pureRetry = /^(重新生成|重生成|重跑|再生成|再来一版|再来一张|换一版|换一张|重新出图)[。！!\s]*$/.test(raw);
+    const prompt = pureRetry ? '' : pickPrompt(raw);
+    const count = pickCount(raw);
+    const actions: AgentAction[] = [];
+    if (prompt) actions.push({ type: 'update_prompt', node_id: node.id, prompt });
+    actions.push({ type: 'generate', node_id: node.id, count });
+    return {
+      reply: `${prompt ? `先把提示词改成「${prompt.slice(0, 40)}」，再` : '直接'}重新生成「${title}」${count ? `（${count} 张一组）` : ''}。`,
+      actions,
+      mode: 'rule',
+    };
+  }
+  if (/(多张|张数|一组|出\\s*\\d+\\s*张|\\d+\\s*张|几张)/.test(raw)) {
+    const count = pickCount(raw) ?? 3;
+    return { reply: `把「${title}」按 ${count} 张一组重新生成。`, actions: [{ type: 'generate', node_id: node.id, count }], mode: 'rule' };
+  }
+  if (/(详情|设置|参数|版本)/.test(raw)) {
+    return { reply: `打开「${title}」的节点详情，可以改模型、比例、版本与首尾帧。`, actions: [{ type: 'open_node', node_id: node.id }], mode: 'rule' };
+  }
+  return {
+    reply: `我现在只和「${title}」这个节点对话（本地规则模式）。可以说：\n·「重新生成」\n·「提示词改成 雨夜天台，红衣女孩」\n·「出 3 张」\n·「删除这个节点」\n·「打开详情」`,
+    actions: [],
+    mode: 'rule',
+  };
+}
+
 function clampActions(actions: AgentAction[]): AgentAction[] {
   return actions
     .filter((action) => action && typeof action === 'object' && ACTION_TYPES.has(String((action as { type?: string }).type)))
@@ -69,6 +160,7 @@ function clampActions(actions: AgentAction[]): AgentAction[] {
           type: 'generate',
           node_id: action.node_id ? String(action.node_id) : undefined,
           node_title: action.node_title ? String(action.node_title).slice(0, 40) : undefined,
+          count: action.count ? Math.min(4, Math.max(1, Number(action.count) || 1)) : undefined,
         };
       }
       if (action.type === 'open_node') {
@@ -298,11 +390,15 @@ export async function agentReply(
   projectId: string,
   canvasId: string | null,
   messages: AgentMessage[],
+  nodeId: string | null = null,
 ): Promise<AgentReply> {
   const last = [...messages].reverse().find((message) => message.role === 'user');
-  if (!llmReady()) return ruleReply(last?.content ?? '');
+  if (!llmReady()) {
+    return nodeId ? nodeRuleReply(last?.content ?? '', projectId, nodeId) : ruleReply(last?.content ?? '');
+  }
   try {
-    return await llmReply(messages, canvasContext(projectId, canvasId));
+    const context = [canvasContext(projectId, canvasId), nodeId ? nodeContext(projectId, nodeId) : ''].filter(Boolean).join('\n\n');
+    return await llmReply(messages, context);
   } catch (err) {
     const fallback = ruleReply(last?.content ?? '');
     return { ...fallback, error: `真实模型调用失败，已回落到本地规则：${(err as Error).message}` };

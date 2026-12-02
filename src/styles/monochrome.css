@@ -1,0 +1,173 @@
+/* 黑白灰主题：覆盖历史紫色/青色高亮，只保留极轻的语义状态色。 */
+:root {
+  --bg: #0b0b0e;
+  --bg-deep: #08080a;
+  --panel: #111114;
+  --panel-2: #151518;
+  --elevated: #1a1a1e;
+  --elevated-2: #202025;
+  --hover: #1b1b20;
+  --line: #232328;
+  --line-2: #303036;
+  --text: #f1f1f3;
+  --text-2: #b4b4bc;
+  --muted: #8b8b95;
+  --dim: #5e5e68;
+  --accent: #f0f0f3;
+  --accent-2: #b9b9c4;
+  --accent-soft: rgba(255, 255, 255, 0.07);
+  --ok: #a9c4b7;
+  --warn: #c9bb9c;
+  --err: #d6aab0;
+  --ok-soft: rgba(169, 196, 183, 0.1);
+  --warn-soft: rgba(201, 187, 156, 0.1);
+  --err-soft: rgba(214, 170, 176, 0.1);
+  --shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+body,
+.app {
+  background: var(--bg);
+}
+.app {
+  background-image: none;
+}
+::selection {
+  background: rgba(255, 255, 255, 0.2);
+}
+:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.45);
+}
+a {
+  color: var(--text-2);
+}
+
+/* 品牌 / 主按钮 / 选中态统一为白灰 */
+.brand-mark,
+.boot-logo,
+.about-mark,
+.project-avatar,
+.project-logo,
+.side-foot__avatar {
+  background: #f0f0f3 !important;
+  color: #111 !important;
+  box-shadow: none !important;
+}
+.btn.primary {
+  background: #f0f0f3 !important;
+  border-color: #f0f0f3 !important;
+  color: #111 !important;
+  box-shadow: none !important;
+}
+.btn.primary:hover {
+  background: #dedee4 !important;
+  border-color: #dedee4 !important;
+}
+.btn.primary svg {
+  color: #111;
+}
+.nav-item.active {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  color: #fff;
+}
+.nav-item.active svg {
+  color: var(--text);
+}
+
+/* 首页 / 空状态去掉彩色光晕 */
+.home-hero {
+  background: linear-gradient(160deg, #151518, #0d0d10 60%) !important;
+}
+.home-hero::after {
+  border-color: rgba(255, 255, 255, 0.06) !important;
+  box-shadow: none !important;
+}
+.home-kicker {
+  color: var(--text-2) !important;
+  background: rgba(255, 255, 255, 0.045) !important;
+  border-color: var(--line-2) !important;
+}
+.home-hero h1 {
+  background: none !important;
+  -webkit-background-clip: initial !important;
+  background-clip: initial !important;
+  color: var(--text) !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+.boot-screen {
+  background: var(--bg) !important;
+}
+
+/* 任务 / 进度 / 运行态：灰白，不再用紫色发光 */
+.task-dot,
+.pulse-dot {
+  background: var(--text) !important;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12) !important;
+}
+.progress i,
+.progress__bar i {
+  background: var(--text) !important;
+}
+.chip.run,
+.badge.run,
+.gen-preset.active,
+.sb-task__icon.running {
+  background: rgba(255, 255, 255, 0.07) !important;
+  color: var(--text-2) !important;
+  border-color: rgba(255, 255, 255, 0.13) !important;
+}
+
+/* 画布 / Agent：灰色选中与确认框 */
+.canvas-node.selected {
+  border-color: rgba(255, 255, 255, 0.62) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.4), 0 16px 40px rgba(0, 0, 0, 0.55) !important;
+}
+.canvas-port--out {
+  border-color: rgba(255, 255, 255, 0.5) !important;
+}
+.canvas-marquee {
+  border-color: rgba(255, 255, 255, 0.45) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+}
+.cv-agent__confirm {
+  border-color: var(--line-2) !important;
+  background: var(--panel) !important;
+}
+.asset-voice-thumb,
+.asset-preview--voice,
+.cv-res-voice {
+  background: radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.08), rgba(10, 10, 12, 0.95)) !important;
+}
+
+/* 表格 / 卡片选中：白灰描边，不抢内容颜色 */
+.chapter-item.active,
+.shot-item.active {
+  background: rgba(255, 255, 255, 0.055) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+.style-tile.active,
+.template-card.active,
+.deliverable.active {
+  border-color: rgba(255, 255, 255, 0.45) !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+.settings-nav-item.active {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+.settings-nav-item.active svg {
+  color: var(--text) !important;
+}
+
+/* 模型 / 路线图横幅 */
+.models-banner {
+  background: linear-gradient(120deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015)) !important;
+  border-color: var(--line-2) !important;
+}
+.models-banner svg {
+  color: var(--text-2) !important;
+}
+.about-card {
+  background: linear-gradient(150deg, #161619, #0e0e11 60%) !important;
+}

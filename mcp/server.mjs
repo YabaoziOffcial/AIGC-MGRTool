@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 
 const BASE = (process.env.AIGC_BASE_URL || 'http://127.0.0.1:4317').replace(/\/+$/, '');
 const DEFAULT_PROJECT = process.env.AIGC_PROJECT_ID || '';
-const SERVER_VERSION = '0.6.0';
+const SERVER_VERSION = '0.7.0';
 
 const TOOLS = [
   {

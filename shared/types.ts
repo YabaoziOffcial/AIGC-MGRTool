@@ -498,7 +498,7 @@ export interface AgentMessage {
 /** Agent 产出的可执行动作，由前端用现有画布 API 执行 */
 export type AgentAction =
   | { type: 'create_node'; node_type: 'text' | 'image' | 'video'; title?: string; prompt?: string; count?: number }
-  | { type: 'generate'; node_title?: string; node_id?: string }
+  | { type: 'generate'; node_title?: string; node_id?: string; count?: number }
   | { type: 'update_prompt'; node_title?: string; node_id?: string; prompt: string }
   | { type: 'connect'; from_title?: string; to_title?: string; port?: string }
   | { type: 'delete_node'; node_title?: string; node_id?: string }

@@ -64,8 +64,8 @@
   background: var(--hover);
 }
 .chapter-item.active {
-  background: linear-gradient(90deg, rgba(124, 92, 255, 0.16), rgba(124, 92, 255, 0.03));
-  border-color: rgba(124, 92, 255, 0.24);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.04));
+  border-color: rgba(255, 255, 255, 0.13);
 }
 .chapter-no {
   flex: 0 0 auto;
@@ -130,7 +130,7 @@
 }
 .editor-title:focus {
   outline: none;
-  border-color: rgba(124, 92, 255, 0.5);
+  border-color: rgba(255, 255, 255, 0.28);
   background: var(--panel-2);
 }
 .save-state {
