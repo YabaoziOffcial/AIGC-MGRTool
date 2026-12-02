@@ -7,6 +7,7 @@ import {
   Layers,
   LayoutDashboard,
   Loader2,
+  Mic,
   Maximize,
   Minus,
   MonitorUp,
@@ -1303,16 +1304,24 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
               {resAssets.map((asset) => (
                 <button
                   key={asset.id}
-                  className="cv-res-item"
-                  draggable
-                  onDragStart={(e) => e.dataTransfer.setData('application/x-xg-asset', asset.id)}
+                  className={classNames('cv-res-item', asset.category === 'voice' && 'voice')}
+                  draggable={asset.category !== 'voice'}
+                  onDragStart={(e) => {
+                    if (asset.category === 'voice') return;
+                    e.dataTransfer.setData('application/x-xg-asset', asset.id);
+                  }}
                   onDoubleClick={() => {
+                    if (asset.category === 'voice') return;
                     const center = centerViewport();
                     void dropAsset(asset.id, center.x, center.y);
                   }}
-                  title={`${asset.name} · 双击加入画布`}
+                  title={asset.category === 'voice' ? `${asset.name} · 音色资产` : `${asset.name} · 双击加入画布`}
                 >
-                  <img src={fileUrl(project.id, asset.thumb_path ?? asset.file_path)} alt="" loading="lazy" />
+                  {asset.category === 'voice' ? (
+                    <span className="cv-res-voice"><Mic size={16} /></span>
+                  ) : (
+                    <img src={fileUrl(project.id, asset.thumb_path ?? asset.file_path)} alt="" loading="lazy" />
+                  )}
                   <span className="ellipsis">{asset.name}</span>
                 </button>
               ))}

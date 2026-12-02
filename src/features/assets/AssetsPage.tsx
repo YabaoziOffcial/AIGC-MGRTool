@@ -143,6 +143,10 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
   }, [project.id]);
 
   const useInCanvas = async (asset: Asset) => {
+    if (asset.category === 'voice') {
+      toast('音色资产不能放到画布，请打开音色详情绑定角色', 'warn');
+      return;
+    }
     try {
       const canvases = await api.canvases.list(project.id);
       const canvas = canvases[0] ?? (await api.canvases.create(project.id, '素材试拍'));
@@ -569,9 +573,11 @@ function AssetDrawer({
           </button>
           <div className="spacer" />
           <button className="btn sm danger" onClick={remove}><Trash2 size={13} /> 删除</button>
-          <button className="btn primary sm" disabled={!detail.data} onClick={() => detail.data && onUseCanvas(detail.data)}>
-            <Boxes size={13} /> 在画布使用
-          </button>
+          {detail.data?.category === 'voice' ? null : (
+            <button className="btn primary sm" disabled={!detail.data} onClick={() => detail.data && onUseCanvas(detail.data)}>
+              <Boxes size={13} /> 在画布使用
+            </button>
+          )}
         </>
       }
     >
