@@ -56,12 +56,12 @@ export function HomePage() {
   }, [projects]);
 
   const continueView = useMemo(() => {
-    if (!lastProject?.last_view_json) return 'overview';
+    if (!lastProject?.last_view_json) return 'canvas';
     try {
       const parsed = JSON.parse(lastProject.last_view_json) as { view?: string; chapter?: string };
-      return parsed.view ?? 'overview';
+      return parsed.view === 'overview' ? 'canvas' : parsed.view ?? 'canvas';
     } catch {
-      return 'overview';
+      return 'canvas';
     }
   }, [lastProject]);
 
@@ -228,7 +228,7 @@ export function HomePage() {
                       try {
                         const project = await api.projects.create({ name: '示例 · 雨夜追光', template: 'demo', genre: '悬疑爱情', style_preset: 'rain-neon' });
                         await refreshProjects();
-                        navigate(projectPath(project.id, 'overview'));
+                        navigate(projectPath(project.id, 'canvas'));
                       } catch (err) {
                         toast((err as Error).message, 'err');
                       }
@@ -325,7 +325,7 @@ export function HomePage() {
                   className="project-card hover-lift"
                   onClick={() => {
                     void api.projects.open(project.id);
-                    navigate(projectPath(project.id, 'overview'));
+                    navigate(projectPath(project.id, 'canvas'));
                   }}
                 >
                   <div className="project-cover" style={{ background: style ? `linear-gradient(140deg, ${style.gradient[0]}, ${style.gradient[1]} 55%, ${style.gradient[2]})` : undefined }}>
@@ -349,7 +349,7 @@ export function HomePage() {
                         </button>
                         {menuFor === project.id ? (
                           <div className="card-menu">
-                            <button onClick={() => navigate(projectPath(project.id, 'overview'))}>
+                            <button onClick={() => navigate(projectPath(project.id, 'canvas'))}>
                               <ArrowRight size={13} /> 打开
                             </button>
                             <button onClick={() => { setMenuFor(null); setRenameTarget(project); }}>
@@ -396,7 +396,7 @@ export function HomePage() {
         onCreated={async (project) => {
           setCreateOpen(false);
           await refreshProjects();
-          navigate(projectPath(project.id, 'overview'));
+          navigate(projectPath(project.id, 'canvas'));
           toast(`项目「${project.name}」已创建`, 'ok');
         }}
       />

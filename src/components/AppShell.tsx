@@ -179,7 +179,7 @@ function Sidebar() {
                 className={classNames('project-pop__item', p.id === projectId && 'active')}
                 onClick={() => {
                   setSwitcherOpen(false);
-                  navigate(projectPath(p.id, 'overview'));
+                  navigate(projectPath(p.id, 'canvas'));
                 }}
               >
                 <span className="project-switch__dot" style={{ width: 22, height: 22, flex: '0 0 22px' }}>

@@ -17,7 +17,7 @@ export function parseHash(hash: string): Route {
   if (segments.length === 0) return { name: 'home' };
   if (segments[0] === 'settings') return { name: 'settings' };
   if (segments[0] === 'p' && segments[1]) {
-    const view = (VIEWS.includes(segments[2] as View) ? segments[2] : 'overview') as View;
+    const view = (VIEWS.includes(segments[2] as View) ? segments[2] : 'canvas') as View;
     return { name: 'project', projectId: segments[1], view, query };
   }
   return { name: 'home' };
@@ -45,7 +45,7 @@ export function navigate(path: string, opts: { replace?: boolean } = {}): void {
   }
 }
 
-export function projectPath(projectId: string, view: View = 'overview', query?: Record<string, string | null | undefined>): string {
+export function projectPath(projectId: string, view: View = 'canvas', query?: Record<string, string | null | undefined>): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== null && value !== undefined && value !== '') params.set(key, value);

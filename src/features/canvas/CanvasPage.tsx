@@ -6,6 +6,7 @@ import {
   Download,
   Layers,
   LayoutDashboard,
+  LayoutTemplate,
   Loader2,
   Mic,
   Maximize,
@@ -49,6 +50,7 @@ import { Badge, Drawer, Empty, Field, Modal, Progress, useConfirm } from '../../
 import { CanvasStage, type Viewport } from './CanvasStage.tsx';
 import { AgentPanel } from './AgentPanel.tsx';
 import { NodeAgentModal } from './NodeAgentModal.tsx';
+import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from './workflowTemplates.ts';
 import { quoteFor } from '../storyboard/utils.ts';
 import './canvas.css';
 
@@ -139,6 +141,7 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [drawerId, setDrawerId] = useState<string | null>(null);
   const [nodeAgentId, setNodeAgentId] = useState<string | null>(null);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const [picker, setPicker] = useState<{ x: number; y: number } | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(true);
   const [resourcesOpen, setResourcesOpen] = useState(true);
@@ -615,6 +618,90 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
       });
       toast('已按连线分层排版', 'ok');
     } catch (err) {
+      toast((err as Error).message, 'err');
+    }
+  };
+
+  const applyWorkflowTemplate = async (template: WorkflowTemplate, record = true) => {
+    if (!canvasId) return;
+    const anchor = centerViewport();
+    const offsetX = mergedNodes.length ? Math.max(...mergedNodes.map((node) => node.x + (node.w ?? 260))) + 160 : anchor.x - 560;
+    const offsetY = mergedNodes.length ? Math.min(...mergedNodes.map((node) => node.y)) : anchor.y - 120;
+    const created: Record<string, CanvasNode> = {};
+    try {
+      for (const spec of template.nodes) {
+        const data: Record<string, unknown> = {};
+        if (spec.type === 'text') {
+          data.prompt = spec.prompt ?? '';
+          data.text = spec.prompt ?? '';
+        } else if (spec.type === 'note') {
+          data.text = spec.prompt ?? '';
+        } else if (spec.type === 'image') {
+          data.prompt = spec.prompt ?? '';
+          data.mode = 'generate';
+          data.ratio = project.aspect_ratio;
+          if (spec.count) data.count = spec.count;
+        } else if (spec.type === 'video') {
+          data.prompt = spec.prompt ?? '';
+          data.mode = 'generate';
+          data.ratio = project.aspect_ratio;
+          data.duration_sec = spec.duration ?? 5;
+        } else if (spec.type === 'upscale') {
+          data.prompt = spec.prompt ?? '';
+          data.upscale = spec.upscale ?? 2;
+        } else {
+          data.prompt = spec.prompt ?? '';
+        }
+        const node = await api.canvases.createNode(canvasId, {
+          type: spec.type,
+          x: Math.round(offsetX + spec.x),
+          y: Math.round(offsetY + spec.y),
+          title: spec.title,
+          data_json: data,
+        });
+        created[spec.key] = node;
+      }
+      for (const edge of template.edges) {
+        const src = created[edge.from];
+        const dst = created[edge.to];
+        if (src && dst) await api.canvases.connect(canvasId, src.id, dst.id, edge.port);
+      }
+      refresh();
+      setSelected(new Set(Object.values(created).map((node) => node.id)));
+      const stage = document.querySelector('.canvas-stage')?.getBoundingClientRect();
+      const width = stage?.width ?? 1000;
+      const height = stage?.height ?? 700;
+      const boxes = template.nodes.map((spec) => {
+        const meta = NODE_TYPES.find((item) => item.type === spec.type);
+        return { x: offsetX + spec.x, y: offsetY + spec.y, w: meta?.w ?? 260, h: meta?.h ?? 200 };
+      });
+      const minX = Math.min(...boxes.map((box) => box.x));
+      const minY = Math.min(...boxes.map((box) => box.y));
+      const maxX = Math.max(...boxes.map((box) => box.x + box.w));
+      const maxY = Math.max(...boxes.map((box) => box.y + box.h));
+      const zoom = Math.min(1, Math.max(0.35, Math.min((width - 120) / Math.max(1, maxX - minX), (height - 140) / Math.max(1, maxY - minY))));
+      persistViewport({ zoom, x: width / 2 - ((minX + maxX) / 2) * zoom, y: height / 2 - ((minY + maxY) / 2) * zoom });
+      if (record) {
+        history.push({
+          label: `应用模板「${template.name}」`,
+          undo: async () => {
+            for (const node of Object.values(created)) {
+              try {
+                await api.canvases.deleteNode(node.id);
+              } catch {
+                /* 节点可能已删除 */
+              }
+            }
+            setSelected(new Set());
+            refresh();
+          },
+          redo: () => applyWorkflowTemplate(template, false),
+        });
+      }
+      setTemplateOpen(false);
+      toast(`已铺好「${template.name}」，先改提示词再批量执行`, 'ok');
+    } catch (err) {
+      refresh();
       toast((err as Error).message, 'err');
     }
   };
@@ -1153,6 +1240,9 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
         <button className="icon-btn" disabled={!mergedNodes.length} title="自动排版（按连线分层）" onClick={() => void autoLayout()}>
           <LayoutDashboard size={15} />
         </button>
+        <button className="btn sm ghost" onClick={() => setTemplateOpen(true)} title="工作流模板：一键铺漫剧生产线">
+          <LayoutTemplate size={13} /> 模板
+        </button>
         <button className="icon-btn" disabled={!selected.size} title="分组选中节点（⌘G）" onClick={() => void createGroup()}>
           <Boxes size={15} />
         </button>
@@ -1368,6 +1458,12 @@ export function CanvasPage({ project, query }: { project: ProjectSummary; query:
           />
         ) : null}
       </div>
+
+      <WorkflowTemplateModal
+        open={templateOpen}
+        onClose={() => setTemplateOpen(false)}
+        onApply={(template) => void applyWorkflowTemplate(template)}
+      />
 
       <NodeAgentModal
         open={Boolean(nodeAgentId)}
@@ -1834,6 +1930,40 @@ function Minimap({ nodes, viewport, stage, onJump }: { nodes: CanvasNode[]; view
   );
 }
 
+function WorkflowTemplateModal({
+  open,
+  onClose,
+  onApply,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onApply: (template: WorkflowTemplate) => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      width={760}
+      title="工作流模板"
+      description="先铺好节点和连线，再改提示词。只创建节点，不自动提交生成。"
+    >
+      <div className="wf-templates">
+        {WORKFLOW_TEMPLATES.map((template) => (
+          <button key={template.key} className="wf-template-card" onClick={() => onApply(template)}>
+            <div className="wf-template-card__head">
+              <b>{template.name}</b>
+              <span className="chip">{template.tag}</span>
+            </div>
+            <p>{template.description}</p>
+            <div className="wf-template-card__meta">
+              {template.nodes.length} 个节点 · {template.edges.length} 条连线
+            </div>
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
 /* ───────────────────────── 画布重命名 / 新建 ───────────────────────── */
 
 function SplitGridModal({
@@ -1894,6 +2024,7 @@ function SplitGridModal({
     </Modal>
   );
 }
+
 
 /* ───────────────────────── 画布重命名 / 新建 ───────────────────────── */
 
