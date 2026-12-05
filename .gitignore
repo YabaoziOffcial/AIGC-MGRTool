@@ -12,3 +12,5 @@ _screens/
 _shots/
 docs/.tmp/
 _release/
+.electron-cache/
+.desktop-smoke-data/

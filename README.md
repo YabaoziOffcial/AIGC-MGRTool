@@ -29,6 +29,27 @@
 | `SHA256SUMS.txt` | — | 校验下载文件 |
 
 便携版首次启动会在同目录创建 `data/`，并自动生成示例项目；关闭命令行窗口即停止服务。
+
+## 桌面客户端（Electron 绿色版）
+
+除了浏览器方式，也可以打包成**双击即用的桌面客户端**：独立窗口、托盘图标、菜单，内置 Node 运行时与 Electron，不需要用户装任何环境。
+
+```bash
+# 开发模式（用仓库里的 Electron 直接起窗口）
+npm run desktop
+
+# 打包绿色版
+npm run package:desktop -- -Version 0.6.0
+# 产物：_release/叙光Studio-v0.6.0-win64/  → 双击「叙光 Studio.exe」
+#       _release/叙光Studio-v0.6.0-win64.zip
+```
+
+打包过程做了三件事：构建前端 → 把 `server / shared / dist / mcp` 和 `node.exe` 收进 `resources/app` → 用 `npm ci --omit=dev` 安装 sharp / ffmpeg 运行期依赖。
+
+**主进程职责**（`desktop/main.cjs`）：拉起本地 API 服务 → 轮询 `/api/health` 就绪后再加载窗口 → 退出时用 `taskkill /T` 回收整个服务进程树；带单实例锁、托盘、`文件 / 视图 / 帮助` 菜单，日志写在 `data/logs/desktop.log`。
+
+> 注意：绿色版没有做 exe 图标替换和安装包（那需要 electron-builder + rcedit）；应用窗口与托盘的图标已经用 `desktop/icon.png`。
+
 ## 30 秒跑起来
 
 要求：**Node.js ≥ 22.13**（用到内置 `node:sqlite` 与原生 TypeScript 执行）。
