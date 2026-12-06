@@ -16,9 +16,7 @@
     "start": "node server/index.ts",
     "typecheck": "tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
-    "mcp": "node mcp/server.mjs",
-    "desktop": "electron desktop/main.cjs",
-    "package:desktop": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-desktop.ps1"
+    "mcp": "node mcp/server.mjs"
   },
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
@@ -33,7 +31,6 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "electron": "^45.6.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
   },

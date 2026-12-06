@@ -103,18 +103,6 @@
 - [ ] TTS 合成：按台词 + 角色音色生成音频资产（下一步）
 - [ ] 台词音频轨 / 时长对齐 / 字幕按音频校正
 - [ ] 音色试听（供应商 sample）与克隆音色导入
-## 桌面客户端 · 第六批（已完成）
-
-- [x] `desktop/main.cjs`：Electron 主进程 —— 拉起本地 API 服务、轮询 `/api/health` 就绪后开窗、单实例锁、托盘、`文件 / 视图 / 帮助` 菜单、退出时 `taskkill /T` 回收整个服务进程树
-- [x] 日志落 `data/logs/desktop.log`；服务异常退出弹窗提示并可重启
-- [x] `scripts/package-desktop.ps1`：构建前端 → 组装 `resources/app`（server / shared / dist / mcp / node.exe）→ `npm ci --omit=dev` 装机运行期依赖 → 出绿色目录与 zip
-- [x] `desktop/icon.png` 应用图标（`scripts/make-icon.mjs` 用 sharp 生成）
-- [x] `npm run desktop` / `npm run package:desktop` 两个入口
-- [x] 桌面壳自己也支持 `AIGC_DESKTOP_SMOKE=1` 无人值守自检（起服务 + 等健康 + 退出）
-- [ ] exe 图标替换与安装包（electron-builder + rcedit）
-- [ ] 自动更新 / 崩溃上报
-- [ ] `.xgproj` 文件关联，双击打开项目
-
 ## 组内单图操作 / 工具条 / 助手增强 · 第五批（已完成）
 
 - [x] 多图组每张图悬停操作条：超分 / 宫格切分 / 局部重绘
