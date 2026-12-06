@@ -594,8 +594,10 @@ async function callTool(name, args = {}) {
     const projectId = await resolveProject(args);
     if (!args.file_path || !fs.existsSync(args.file_path)) throw new Error(`文件不存在：${args.file_path}`);
     const buffer = fs.readFileSync(args.file_path);
-    const name = args.name || path.basename(args.file_path);
-    const query = new URLSearchParams({ name, display_name: name });
+    // name 必须是真实文件名（上传接口按它判扩展名），显示名走 display_name
+    const fileName = path.basename(args.file_path);
+    const displayName = args.name || path.basename(args.file_path, path.extname(fileName));
+    const query = new URLSearchParams({ name: fileName, display_name: displayName });
     const asset = await api(
       'POST',
       `/api/projects/${encodeURIComponent(projectId)}/assets/upload?${query.toString()}`,
