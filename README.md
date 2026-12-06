@@ -113,6 +113,7 @@ npm start
 - 云端：火山方舟（Seedream 图片 / Seedance 视频）或 OpenAI 兼容接口，填 API Key / Base URL / 模型 ID
 - 连通性测试、生成前预检；未配置或关闭通道时自动回落演示引擎，配置后失败会明确报错而不是冒充真实产物
 - **画布助手对话模型**：同一套云端通道复用 `/chat/completions`，在设置里填「对话模型 ID」（留空默认 `deepseek-chat`）；未配置时画布助手自动切换为本地规则模式
+- **Tai CLI 通道**：设置 → 模型管理 → 启用「Tai CLI 通道」后，`GPT Image 2.5（Tai）` 与 `万相 2.7（Tai）` 变为可用——服务端直接调用本机已登录的 `tai aigc image` 出图并落库，不占用云端 API Key；资产页、画布、MCP 的 `generate_asset` 都能直接选，参数快照里会记录 `adapter: tai` 与 CLI 模型名
 - Key 只保存在本机 `data/models.json`，不随项目或导出传播
 
 ### Agent / MCP

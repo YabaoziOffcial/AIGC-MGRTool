@@ -1,3 +1,7 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { ModelConfig } from './model-config.ts';
 import type { ModelSpec, TaskErrorCode } from '../shared/types.ts';
 
@@ -415,10 +419,154 @@ export class CloudAdapter implements ModelAdapter {
   }
 }
 
+/* ───────────────────────── Tai CLI 通道 ───────────────────────── */
+
+/** 平台模型 key → tai CLI 的 --model 参数 */
+const TAI_CLI_MODEL: Record<string, string> = {
+  'tai-gpt-image-2.5': 'gpt-image-2.5-flare',
+  'tai-wan2.7': 'wan2.7-image',
+};
+
+/** 跑一次 tai 命令，返回 stdout；Windows 下统一走 cmd /c 以兼容 .cmd 包装。
+ *  输出走临时文件而不是管道：既避开受限环境里 pipes 的 EPERM，也没有 maxBuffer 上限。 */
+function runTai(command: string, args: string[], timeoutMs = 300_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const outFile = path.join(os.tmpdir(), `tai-out-${stamp}.log`);
+    const errFile = path.join(os.tmpdir(), `tai-err-${stamp}.log`);
+    const outFd = fs.openSync(outFile, 'w');
+    const errFd = fs.openSync(errFile, 'w');
+    const cleanup = () => {
+      for (const file of [outFile, errFile]) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          /* 忽略 */
+        }
+      }
+    };
+    const isWin = process.platform === 'win32';
+    const bin = isWin ? process.env.ComSpec || 'cmd.exe' : command;
+    const argv = isWin ? ['/c', command, ...args] : args;
+    const child = spawn(bin, argv, { windowsHide: true, stdio: ['ignore', outFd, errFd] });
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        child.kill();
+      } catch {
+        /* 忽略 */
+      }
+      cleanup();
+      reject(new AdapterError('NETWORK', `Tai 调用超时（${Math.round(timeoutMs / 1000)}s）`));
+    }, timeoutMs);
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      reject(new AdapterError('NETWORK', `Tai 进程启动失败：${err.message}`));
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const read = (file: string) => {
+        try {
+          return fs.readFileSync(file, 'utf8');
+        } catch {
+          return '';
+        }
+      };
+      const stdout = read(outFile);
+      const stderr = read(errFile);
+      cleanup();
+      try {
+        fs.closeSync(outFd);
+        fs.closeSync(errFd);
+      } catch {
+        /* 忽略 */
+      }
+      if (code !== 0) {
+        const detail = String(stderr || stdout || `exit ${code}`).trim().slice(-400);
+        const errorCode: TaskErrorCode = /401|403|unauthor|permission/i.test(detail)
+          ? 'PARAM'
+          : /429|quota|limit/i.test(detail)
+            ? 'QUOTA'
+            : 'NETWORK';
+        reject(new AdapterError(errorCode, `Tai 调用失败：${detail}`));
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+class TaiAdapter implements ModelAdapter {
+  id = 'tai';
+  label = 'Tai CLI';
+  channel = 'cloud' as const;
+  private config: ModelConfig;
+  private model: ModelSpec;
+
+  constructor(config: ModelConfig, model: ModelSpec) {
+    this.config = config;
+    this.model = model;
+  }
+
+  async generate(input: GenerateInput, onStage: (stage: string, progress: number) => void): Promise<AdapterResult> {
+    const startedAt = Date.now();
+    const cliModel = TAI_CLI_MODEL[this.model.key] ?? 'gpt-image-2.5-flare';
+    if (input.kind !== 'image') throw new AdapterError('PARAM', 'Tai 通道目前只接图片模型');
+    onStage('调用 Tai 出图', 0.35);
+
+    const args = ['aigc', 'image', input.prompt, '--model', cliModel, '--size', `${input.width}x${input.height}`];
+    const references = [
+      ...(input.firstFrame ? [input.firstFrame] : []),
+      ...(input.references ?? []),
+    ].slice(0, 3);
+    const tempFiles: string[] = [];
+    try {
+      references.forEach((ref, index) => {
+        const file = path.join(os.tmpdir(), `tai-ref-${Date.now()}-${index}.${ref.ext || 'png'}`);
+        fs.writeFileSync(file, ref.data);
+        tempFiles.push(file);
+        args.push('--image', file);
+      });
+      const stdout = await runTai(this.config.tai_command.trim() || 'tai', args);
+      const urls = [...stdout.matchAll(/https?:\/\/[^\s"'<>]+\.(?:png|jpe?g|webp)/gi)].map((match) => match[0]);
+      if (!urls.length) throw new AdapterError('NETWORK', `Tai 未返回图片地址：${stdout.trim().slice(-300)}`);
+      onStage('下载 Tai 产物', 0.8);
+      const url = urls[0];
+      const data = await download(url);
+      const ext = extOf(url) || 'png';
+      return {
+        data,
+        ext,
+        mime: mimeOf(ext, 'image/png'),
+        meta: { adapter: 'tai', cli_model: cliModel, latency_ms: Date.now() - startedAt, source_url: url },
+      };
+    } finally {
+      for (const file of tempFiles) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          /* 临时文件清理失败可忽略 */
+        }
+      }
+    }
+  }
+}
+
 /* ───────────────────────── 工厂 ───────────────────────── */
 
 export function createAdapterForModel(model: ModelSpec, config: ModelConfig): ModelAdapter | null {
   if (model.status === 'demo') return null;
+  if (model.key.startsWith('tai-')) {
+    if (!config.tai_enabled) return null;
+    return new TaiAdapter(config, model);
+  }
   if (model.channel === 'local') {
     if (!config.comfy_enabled || !config.comfy_url.trim()) return null;
     return new ComfyAdapter(config);

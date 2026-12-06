@@ -16,6 +16,7 @@ import {
   Route,
   Settings as SettingsIcon,
   Sparkles,
+  Terminal,
   Zap,
 } from 'lucide-react';
 import type { AppBootstrap, ModelsResponse, PublicModelConfig } from '../../../shared/types.ts';
@@ -326,6 +327,34 @@ function ModelsTab() {
                 </button>
                 <span className="dim">Key 只保存在本机 data/models.json，不会上传到其他服务。</span>
               </div>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {config ? (
+        <section className="panel pad">
+          <div className="row" style={{ gap: 10 }}>
+            <Terminal size={15} />
+            <b>Tai CLI 通道 · 本机命令行出图</b>
+            <div className="spacer" />
+            <Switch checked={config.tai_enabled} onChange={(v) => patchConfig({ tai_enabled: v })} label="启用 Tai 通道" />
+          </div>
+          {config.tai_enabled ? (
+            <div className="model-connect">
+              <div className="model-connect__grid">
+                <Field label="tai 命令" hint="留空则用 PATH 里的 tai；Windows 一般无需填写">
+                  <input
+                    className="input"
+                    value={config.tai_command}
+                    onChange={(e) => patchConfig({ tai_command: e.target.value })}
+                    placeholder="tai"
+                  />
+                </Field>
+              </div>
+              <span className="dim">
+                走本机已登录的 Tai 出图（消耗 Tai 套餐额度，不占云端 API Key）。启用后「GPT Image 2.5（Tai）」「万相 2.7（Tai）」会变成可用，资产页、画布、MCP 都能直接选。
+              </span>
             </div>
           ) : null}
         </section>

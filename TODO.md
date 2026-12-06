@@ -137,6 +137,17 @@
 - [ ] 多轮上下文压缩与动作回滚
 - [ ] 更细的意图（改提示词、连线、删节点）与执行前确认
 
+## Tai 生图通道 · 第八批（已完成）
+
+- [x] `TaiAdapter`：服务端调用本机 `tai aigc image` 出图，解析产物 URL 后下载落库
+- [x] 新增模型 `tai-gpt-image-2.5` / `tai-wan2.7`，设置页「Tai CLI 通道」开关 + 命令路径（留空用 PATH 里的 tai）
+- [x] 状态动态判定：启用后模型变 ready，未启用自动回落演示引擎
+- [x] 支持图生图 / 多参考图：把上游首帧与参考资产写成临时文件，用 `--image` 传入
+- [x] 修 `upload_asset` 用显示名判扩展名的 bug（带点括号的名字会失败）
+- [x] 已实测：MCP `generate_asset(model_key=tai-gpt-image-2.5)` → 任务队列 → Tai → 资产入库，快照 `adapter: tai`、`real: true`
+- [ ] Tai 视频通道（`tai aigc video --wait`）接入任务队列
+- [ ] Tai 通道的连通性测试按钮与失败分类细化
+
 ## 资产库按项目分组 · 第七批（已完成）
 
 - [x] 新增 `GET /api/asset-library`：逐个项目库汇总资产，返回按项目分组的结果（项目名 / 资产数 / 按类型计数 / 更新时间）

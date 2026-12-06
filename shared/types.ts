@@ -500,6 +500,9 @@ export interface PublicModelConfig {
   cloud_video_model: string;
   cloud_chat_model: string;
   cloud_api_key_set: boolean;
+  /** Tai CLI 通道（本机命令行出图） */
+  tai_enabled: boolean;
+  tai_command: string;
 }
 
 /* ───────────────────────── 画布 Agent ───────────────────────── */

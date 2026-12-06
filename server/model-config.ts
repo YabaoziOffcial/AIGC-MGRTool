@@ -16,6 +16,9 @@ export interface ModelConfig {
   cloud_video_model: string;
   cloud_chat_model: string;
   cloud_api_key: string;
+  /** Tai CLI 通道：用本机 tai 命令行出图（gpt-image-2.5 / wan2.7 等） */
+  tai_enabled: boolean;
+  tai_command: string;
 }
 
 export const DEFAULT_MODEL_CONFIG: ModelConfig = {
@@ -29,6 +32,8 @@ export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   cloud_video_model: '',
   cloud_chat_model: '',
   cloud_api_key: '',
+  tai_enabled: false,
+  tai_command: '',
 };
 
 const CONFIG_FILE = path.join(DATA_DIR, 'models.json');
@@ -44,6 +49,7 @@ export function readModelConfig(): ModelConfig {
       cloud_provider: provider,
       comfy_enabled: Boolean(raw.comfy_enabled ?? DEFAULT_MODEL_CONFIG.comfy_enabled),
       cloud_enabled: Boolean(raw.cloud_enabled ?? DEFAULT_MODEL_CONFIG.cloud_enabled),
+      tai_enabled: Boolean(raw.tai_enabled ?? DEFAULT_MODEL_CONFIG.tai_enabled),
     };
   } catch {
     return { ...DEFAULT_MODEL_CONFIG };
@@ -67,6 +73,7 @@ export function patchModelConfig(patch: Partial<ModelConfig>): ModelConfig {
     'cloud_video_model',
     'cloud_chat_model',
     'cloud_api_key',
+    'tai_command',
   ];
   for (const key of strings) {
     const value = patch[key];
@@ -74,6 +81,7 @@ export function patchModelConfig(patch: Partial<ModelConfig>): ModelConfig {
   }
   if (patch.comfy_enabled !== undefined) next.comfy_enabled = Boolean(patch.comfy_enabled);
   if (patch.cloud_enabled !== undefined) next.cloud_enabled = Boolean(patch.cloud_enabled);
+  if (patch.tai_enabled !== undefined) next.tai_enabled = Boolean(patch.tai_enabled);
   if (patch.cloud_provider === 'ark' || patch.cloud_provider === 'openai') next.cloud_provider = patch.cloud_provider;
   next.comfy_url = next.comfy_url.trim();
   next.cloud_base_url = next.cloud_base_url.trim();
@@ -97,8 +105,14 @@ export function modelsWithStatus(): ModelSpec[] {
   const config = readModelConfig();
   const comfyReady = config.comfy_enabled && Boolean(config.comfy_url.trim()) && Boolean(config.comfy_workflow.trim());
   const cloudReady = config.cloud_enabled && Boolean(config.cloud_api_key.trim()) && Boolean(config.cloud_base_url.trim());
+  const taiReady = config.tai_enabled;
   return MODELS.map((model) => {
     if (model.status === 'demo') return model;
+    if (model.key.startsWith('tai-')) {
+      return taiReady
+        ? { ...model, status: 'ready' as const, note: `Tai 通道已启用，将通过本机 ${config.tai_command.trim() || 'tai'} CLI 出图。` }
+        : { ...model, status: 'needs_key' as const, note: '未启用 Tai 通道（设置 → 模型管理 → Tai CLI）；未启用时自动回落到演示引擎。' };
+    }
     const ready = model.channel === 'local' ? comfyReady : cloudReady;
     if (ready) {
       return {
