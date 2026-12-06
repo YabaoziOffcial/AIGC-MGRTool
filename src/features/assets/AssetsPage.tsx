@@ -74,6 +74,8 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
   const [density, setDensity] = useState<'comfortable' | 'compact'>('comfortable');
   const [sortBy, setSortBy] = useState<'updated' | 'created' | 'name'>('updated');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  /** 资产库范围：本项目 / 全部项目（按项目分组） */
+  const [scope, setScope] = useState<'project' | 'all'>('project');
   const fileInput = useRef<HTMLInputElement>(null);
 
   const assets = useAsync(
@@ -87,23 +89,46 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
       }),
     [project.id, kind, debouncedQuery, tag, category, characterId, assetVersion],
   );
+  const library = useAsync(
+    () =>
+      scope === 'all'
+        ? api.assets.library({
+            kind,
+            q: debouncedQuery,
+            tag: tag ?? undefined,
+            category: category === 'all' ? undefined : category,
+          })
+        : Promise.resolve(null),
+    [scope, kind, debouncedQuery, tag, category, assetVersion],
+  );
   const tags = useAsync(() => api.assets.tags(project.id), [project.id, assetVersion]);
   const characters = useAsync(() => api.characters.list(project.id), [project.id, assetVersion]);
 
-  const filtered = useMemo(() => {
-    const list = [...(assets.data ?? [])];
-    list.sort((a, b) => {
+  const groups = useMemo(
+    () => (scope === 'all' ? (library.data?.groups ?? []) : null),
+    [scope, library.data],
+  );
+  const sourceList = useMemo(
+    () => (groups ? groups.flatMap((group) => group.assets) : (assets.data ?? [])),
+    [groups, assets.data],
+  );
+  const sortAssets = (list: Asset[]) => {
+    const next = [...list];
+    next.sort((a, b) => {
       if (sortBy === 'name') return a.name.localeCompare(b.name, 'zh-Hans-CN');
       if (sortBy === 'created') return b.created_at - a.created_at;
       return b.updated_at - a.updated_at;
     });
-    return list;
-  }, [assets.data, sortBy]);
+    return next;
+  };
+  const filtered = useMemo(() => sortAssets(sourceList), [sourceList, sortBy]);
   const counts = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const asset of assets.data ?? []) map[asset.kind] = (map[asset.kind] ?? 0) + 1;
+    for (const asset of sourceList) map[asset.kind] = (map[asset.kind] ?? 0) + 1;
     return map;
-  }, [assets.data]);
+  }, [sourceList]);
+  const loading = scope === 'all' ? library.loading : assets.loading;
+  const error = scope === 'all' ? library.error : assets.error;
 
   useEffect(() => {
     setDetailId(query.get('asset'));
@@ -147,9 +172,10 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
       toast('音色资产不能放到画布，请打开音色详情绑定角色', 'warn');
       return;
     }
+    const targetProjectId = asset.project_id ?? project.id;
     try {
-      const canvases = await api.canvases.list(project.id);
-      const canvas = canvases[0] ?? (await api.canvases.create(project.id, '素材试拍'));
+      const canvases = await api.canvases.list(targetProjectId);
+      const canvas = canvases[0] ?? (await api.canvases.create(targetProjectId, '素材试拍'));
       const meta = asset.kind === 'video' ? { w: 280, h: 250 } : { w: 264, h: 260 };
       await api.canvases.createNode(canvas.id, {
         type: asset.kind === 'video' ? 'video' : 'image',
@@ -160,10 +186,46 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         data_json: { asset_id: asset.id, mode: 'upload', prompt: asset.prompt ?? '', ratio: '16:9' },
       });
       toast('已放入画布', 'ok');
-      navigate(projectPath(project.id, 'canvas', { canvas: canvas.id }));
+      navigate(projectPath(targetProjectId, 'canvas', { canvas: canvas.id }));
     } catch (err) {
       toast((err as Error).message, 'err');
     }
+  };
+
+  const renderCard = (asset: Asset) => {
+    const assetProjectId = asset.project_id ?? project.id;
+    return (
+      <article key={asset.id} className="asset-card hover-lift" onClick={() => setDetailId(asset.id)}>
+        <div className="asset-thumb">
+          {asset.category === 'voice' ? (
+            <div className="asset-voice-thumb">
+              <Mic size={22} />
+              <span>{JSON.parse(asset.params_json || '{}').voice_id ?? 'TTS 音色'}</span>
+            </div>
+          ) : (
+            <img src={fileUrl(assetProjectId, asset.thumb_path ?? asset.file_path)} alt={asset.name} loading="lazy" />
+          )}
+          {asset.kind === 'video' ? <span className="asset-play"><Film size={13} /></span> : null}
+          <span className="asset-kind" style={{ color: ASSET_KIND_META[asset.kind]?.accent }}>
+            {asset.category ? CATEGORY_META[asset.category]?.label : ASSET_KIND_META[asset.kind]?.name ?? asset.kind}
+          </span>
+          {asset.is_canonical ? <span className="asset-canonical"><Star size={10} fill="currentColor" /> 标准参考</span> : null}
+        </div>
+        <div className="asset-body">
+          <b className="ellipsis">{asset.name}</b>
+          <span className="asset-sub">
+            {asset.category === 'voice'
+              ? `TTS 音色 · ${JSON.parse(asset.params_json || '{}').provider ?? '自定义'}`
+              : `${asset.source === 'canvas' ? '画布产物' : asset.source === 'generated' ? 'AI 生成' : '导入'} · ${formatRelative(asset.updated_at)}`}
+          </span>
+          {asset.usage_count ? <span className="asset-used">已使用 {asset.usage_count} 次</span> : null}
+          <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+            {(asset.tags ?? []).slice(0, 3).map((t) => <span key={t.id} className="tag">{t.name}</span>)}
+            {asset.file_size ? <span className="dim" style={{ fontSize: 10 }}>{formatBytes(asset.file_size)}</span> : null}
+          </div>
+        </div>
+      </article>
+    );
   };
 
   return (
@@ -226,6 +288,30 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         />
       </header>
 
+      <div className="assets-scope-bar">
+        <div className="assets-scope">
+          <button
+            className={classNames('chip', scope === 'project' && 'active')}
+            onClick={() => setScope('project')}
+            title={`只看「${project.name}」的资产`}
+          >
+            本项目
+          </button>
+          <button
+            className={classNames('chip', scope === 'all' && 'active')}
+            onClick={() => setScope('all')}
+            title="跨所有项目，按项目分组"
+          >
+            全部项目
+          </button>
+        </div>
+        {scope === 'all' ? (
+          <span className="dim" style={{ fontSize: 11 }}>
+            {groups?.length ?? 0} 个项目 · {library.data?.total ?? 0} 个资产
+          </span>
+        ) : null}
+      </div>
+
       <div className="assets-toolbar">
         <div className="assets-kinds">
           {KINDS.map((item) => (
@@ -287,7 +373,7 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         ))}
       </div>
 
-      {characters.data?.length || category === 'character' ? (
+      {scope === 'project' && (characters.data?.length || category === 'character') ? (
         <div className="character-strip">
           <span className="dim">角色</span>
           <button
@@ -325,25 +411,27 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         </div>
       ) : null}
 
-      <div className="assets-tags">
-        <button className={classNames('chip', !tag && 'active')} onClick={() => setTag(null)}>全部标签</button>
-        {(tags.data ?? []).map((t: Tag) => (
-          <button key={t.id} className={classNames('chip', tag === t.name && 'active')} onClick={() => setTag(tag === t.name ? null : t.name)}>
-            {t.name}
-          </button>
-        ))}
-        {!(tags.data ?? []).length ? <span className="dim" style={{ fontSize: 11 }}>还没有标签 · 在素材详情里添加</span> : null}
-      </div>
+      {scope === 'project' ? (
+        <div className="assets-tags">
+          <button className={classNames('chip', !tag && 'active')} onClick={() => setTag(null)}>全部标签</button>
+          {(tags.data ?? []).map((t: Tag) => (
+            <button key={t.id} className={classNames('chip', tag === t.name && 'active')} onClick={() => setTag(tag === t.name ? null : t.name)}>
+              {t.name}
+            </button>
+          ))}
+          {!(tags.data ?? []).length ? <span className="dim" style={{ fontSize: 11 }}>还没有标签 · 在素材详情里添加</span> : null}
+        </div>
+      ) : null}
 
-      {assets.loading ? <Loading label="载入资产…" /> : null}
-      {assets.error ? <div className="error-block">{assets.error}</div> : null}
+      {loading ? <Loading label="载入资产…" /> : null}
+      {error ? <div className="error-block">{error}</div> : null}
 
-      {!assets.loading && !filtered.length ? (
+      {!loading && !filtered.length ? (
         <div className="panel" style={{ marginTop: 10 }}>
           <Empty
             icon={ImageIcon}
-            title={queryText || tag ? '没有匹配的素材' : '资产库还是空的'}
-            description={queryText || tag ? '换个关键词或标签。' : '拖入图片 / 视频，或从分镜版本、画布节点同步产物。'}
+            title={queryText || tag ? '没有匹配的素材' : scope === 'all' ? '所有项目都还没有资产' : '资产库还是空的'}
+            description={queryText || tag ? '换个关键词或标签。' : scope === 'all' ? '切回「本项目」导入素材，或在各项目里生成资产。' : '拖入图片 / 视频，或从分镜版本、画布节点同步产物。'}
             action={
               <div className="row">
                 <button className="btn primary" onClick={() => setGenOpen(true)}><Sparkles size={14} /> AI 生成</button>
@@ -355,40 +443,34 @@ export function AssetsPage({ project, query }: { project: ProjectSummary; query:
         </div>
       ) : null}
 
-      <div className={classNames('asset-grid', density, viewMode === 'list' && 'list')}>
-        {filtered.map((asset) => (
-          <article key={asset.id} className="asset-card hover-lift" onClick={() => setDetailId(asset.id)}>
-            <div className="asset-thumb">
-              {asset.category === 'voice' ? (
-                <div className="asset-voice-thumb">
-                  <Mic size={22} />
-                  <span>{JSON.parse(asset.params_json || '{}').voice_id ?? 'TTS 音色'}</span>
+      {scope === 'all' ? (
+        <div className="asset-groups">
+          {(groups ?? []).map((group) => (
+            <section key={group.project_id} className="asset-group">
+              <header className="asset-group__head">
+                <div className="asset-group__title">
+                  <b>{group.project_name}</b>
+                  <span className="dim">{group.counts.total} 个资产 · {formatRelative(group.updated_at)}</span>
                 </div>
-              ) : (
-                <img src={fileUrl(project.id, asset.thumb_path ?? asset.file_path)} alt={asset.name} loading="lazy" />
-              )}
-              {asset.kind === 'video' ? <span className="asset-play"><Film size={13} /></span> : null}
-              <span className="asset-kind" style={{ color: ASSET_KIND_META[asset.kind]?.accent }}>
-                {asset.category ? CATEGORY_META[asset.category]?.label : ASSET_KIND_META[asset.kind]?.name ?? asset.kind}
-              </span>
-              {asset.is_canonical ? <span className="asset-canonical"><Star size={10} fill="currentColor" /> 标准参考</span> : null}
-            </div>
-            <div className="asset-body">
-              <b className="ellipsis">{asset.name}</b>
-              <span className="asset-sub">
-                {asset.category === 'voice'
-                  ? `TTS 音色 · ${JSON.parse(asset.params_json || '{}').provider ?? '自定义'}`
-                  : `${asset.source === 'canvas' ? '画布产物' : asset.source === 'generated' ? 'AI 生成' : '导入'} · ${formatRelative(asset.updated_at)}`}
-              </span>
-              {asset.usage_count ? <span className="asset-used">已使用 {asset.usage_count} 次</span> : null}
-              <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
-                {(asset.tags ?? []).slice(0, 3).map((t) => <span key={t.id} className="tag">{t.name}</span>)}
-                {asset.file_size ? <span className="dim" style={{ fontSize: 10 }}>{formatBytes(asset.file_size)}</span> : null}
+                {group.project_id === project.id ? (
+                  <span className="chip active">当前项目</span>
+                ) : (
+                  <button className="btn sm ghost" onClick={() => navigate(projectPath(group.project_id, 'assets'))}>
+                    打开项目
+                  </button>
+                )}
+              </header>
+              <div className={classNames('asset-grid', density, viewMode === 'list' && 'list')}>
+                {sortAssets(group.assets).map(renderCard)}
               </div>
-            </div>
-          </article>
-        ))}
-      </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <div className={classNames('asset-grid', density, viewMode === 'list' && 'list')}>
+          {filtered.map(renderCard)}
+        </div>
+      )}
 
       {dragOver ? (
         <div className="assets-drop">
@@ -466,7 +548,9 @@ function AssetDrawer({
   const toast = useApp((s) => s.toast);
   const { confirm, node: confirmNode } = useConfirm();
   const detail = useAsync<AssetDetail | null>(() => (assetId ? api.assets.detail(assetId) : Promise.resolve(null)), [assetId]);
-  const allCharacters = useAsync(() => api.characters.list(project.id), [project.id, assetId]);
+  // 跨项目资产库里，抽屉要按资产自己的项目取角色 / 拼文件地址
+  const pid = detail.data?.project_id ?? project.id;
+  const allCharacters = useAsync(() => api.characters.list(pid), [pid, assetId]);
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
   const [tagText, setTagText] = useState('');
@@ -592,12 +676,12 @@ function AssetDrawer({
                 <b>{detail.data.name}</b>
                 <span>{String(voiceMeta.provider ?? 'provider')} · {String(voiceMeta.voice_id ?? 'voice_id')}</span>
                 <span className="dim">{String(voiceMeta.language ?? 'zh-CN')} · {String(voiceMeta.gender ?? '未指定')}</span>
-                {detail.data.file_path ? <audio controls src={fileUrl(project.id, detail.data.file_path)} className="voice-sample" /> : null}
+                {detail.data.file_path ? <audio controls src={fileUrl(pid, detail.data.file_path)} className="voice-sample" /> : null}
               </div>
             ) : detail.data.kind === 'video' ? (
-              <Player projectId={project.id} src={detail.data.file_path} poster={detail.data.thumb_path} duration={Math.round((detail.data.duration_ms ?? 5000) / 1000)} isVideo controls />
+              <Player projectId={pid} src={detail.data.file_path} poster={detail.data.thumb_path} duration={Math.round((detail.data.duration_ms ?? 5000) / 1000)} isVideo controls />
             ) : (
-              <img src={fileUrl(project.id, detail.data.file_path)} alt={detail.data.name} />
+              <img src={fileUrl(pid, detail.data.file_path)} alt={detail.data.name} />
             )}
           </div>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -696,7 +780,7 @@ function AssetDrawer({
                   className="usage-row"
                   onClick={() => {
                     onClose();
-                    navigate(projectPath(project.id, 'storyboard', { chapter: usage.chapter_id, shot: usage.shot_id }));
+                    navigate(projectPath(pid, 'storyboard', { chapter: usage.chapter_id, shot: usage.shot_id }));
                   }}
                 >
                   <span>第 {usage.chapter_no} 集 · 分镜 {String(usage.shot_no).padStart(2, '0')}</span>

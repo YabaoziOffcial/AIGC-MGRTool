@@ -41,6 +41,62 @@
   font-size: 10.5px;
 }
 
+.assets-scope-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.assets-scope {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.assets-scope .chip {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  background: transparent;
+  font-size: 11px;
+}
+.assets-scope .chip.active {
+  background: rgba(124, 92, 255, 0.18);
+  color: var(--text);
+}
+.asset-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.asset-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.asset-group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line);
+}
+.asset-group__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.asset-group__title b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.asset-group__title .dim {
+  font-size: 10.5px;
+}
+
 .assets-controls {
   display: flex;
   align-items: center;

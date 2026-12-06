@@ -208,39 +208,47 @@ function lineageOf(projectId: string, asset: Asset): AssetLineage {
   return { source, parents, children, canvas_nodes: canvasNodes };
 }
 
+/** 把资产列表的通用筛选（类型 / 关键词 / 标签 / 分类 / 角色）解析成 SQL 片段 */
+function assetFilterClauses(url: URL): { clauses: string[]; values: unknown[] } {
+  const kind = url.searchParams.get('kind');
+  const q = url.searchParams.get('q')?.trim();
+  const tag = url.searchParams.get('tag');
+  const category = url.searchParams.get('category');
+  const characterId = url.searchParams.get('character_id');
+  const clauses: string[] = ["a.status = 'active'"];
+  const values: unknown[] = [];
+  if (kind && kind !== 'all') {
+    clauses.push('a.kind = ?');
+    values.push(kind);
+  }
+  if (q) {
+    clauses.push('(a.name LIKE ? OR a.prompt LIKE ?)');
+    values.push(`%${q}%`, `%${q}%`);
+  }
+  if (tag) {
+    clauses.push('EXISTS (SELECT 1 FROM asset_tag at JOIN tag t ON t.id = at.tag_id WHERE at.asset_id = a.id AND t.name = ?)');
+    values.push(tag);
+  }
+  if (category && category !== 'all') {
+    clauses.push('a.category = ?');
+    values.push(category);
+  }
+  if (characterId) {
+    clauses.push('a.character_id = ?');
+    values.push(characterId);
+  }
+  return { clauses, values };
+}
+
 export function registerAssetRoutes(): void {
   getRoute('/api/projects/:id/tags', ({ params }) => {
     return all<Tag>(db(params.id), 'SELECT * FROM tag WHERE project_id = ? ORDER BY name', params.id);
   });
 
   getRoute('/api/projects/:id/assets', ({ params, url }) => {
-    const kind = url.searchParams.get('kind');
-    const q = url.searchParams.get('q')?.trim();
-    const tag = url.searchParams.get('tag');
-    const clauses = ["a.project_id = ?", "a.status = 'active'"];
-    const values: unknown[] = [params.id];
-    if (kind && kind !== 'all') {
-      clauses.push('a.kind = ?');
-      values.push(kind);
-    }
-    if (q) {
-      clauses.push('(a.name LIKE ? OR a.prompt LIKE ?)');
-      values.push(`%${q}%`, `%${q}%`);
-    }
-    if (tag) {
-      clauses.push('EXISTS (SELECT 1 FROM asset_tag at JOIN tag t ON t.id = at.tag_id WHERE at.asset_id = a.id AND t.name = ?)');
-      values.push(tag);
-    }
-    const category = url.searchParams.get('category');
-    if (category && category !== 'all') {
-      clauses.push('a.category = ?');
-      values.push(category);
-    }
-    const characterId = url.searchParams.get('character_id');
-    if (characterId) {
-      clauses.push('a.character_id = ?');
-      values.push(characterId);
-    }
+    const base = assetFilterClauses(url);
+    const clauses = ['a.project_id = ?', ...base.clauses];
+    const values = [params.id, ...base.values];
     const rows = all<Asset>(
       db(params.id),
       `SELECT a.*,
@@ -249,6 +257,49 @@ export function registerAssetRoutes(): void {
       ...values,
     );
     return withTags(params.id, rows);
+  });
+
+  /** 跨项目资产库：把每个项目的资产按项目分组返回（项目 = 独立数据库，需要逐个查） */
+  getRoute('/api/asset-library', ({ url }) => {
+    const base = assetFilterClauses(url);
+    const groups: {
+      project_id: string;
+      project_name: string;
+      assets: Asset[];
+      updated_at: number;
+      counts: { total: number; by_kind: Record<string, number> };
+    }[] = [];
+    let total = 0;
+    for (const projectId of listProjectIds()) {
+      try {
+        const project = getProjectRow(projectId);
+        if (!project) continue;
+        const clauses = ['a.project_id = ?', ...base.clauses];
+        const values = [projectId, ...base.values];
+        const rows = all<Asset>(
+          db(projectId),
+          `SELECT a.*,
+                  (SELECT COUNT(DISTINCT r.shot_id) FROM shot_asset_ref r WHERE r.asset_id = a.id) AS usage_count
+             FROM asset a WHERE ${clauses.join(' AND ')} ORDER BY a.created_at DESC LIMIT 200`,
+          ...values,
+        );
+        if (!rows.length) continue;
+        const byKind: Record<string, number> = {};
+        for (const row of rows) byKind[row.kind] = (byKind[row.kind] ?? 0) + 1;
+        groups.push({
+          project_id: projectId,
+          project_name: project.name,
+          assets: withTags(projectId, rows),
+          updated_at: Math.max(project.updated_at ?? 0, ...rows.map((row) => row.updated_at ?? 0)),
+          counts: { total: rows.length, by_kind: byKind },
+        });
+        total += rows.length;
+      } catch {
+        /* 项目库读不到就跳过，不影响其他项目 */
+      }
+    }
+    groups.sort((a, b) => b.updated_at - a.updated_at);
+    return { groups, total };
   });
 
   /* ── 音色资产（TTS） ── */

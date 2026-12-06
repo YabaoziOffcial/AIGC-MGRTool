@@ -6,6 +6,7 @@ import type {
   Asset,
   AssetCategory,
   AssetDetail,
+  AssetLibrary,
   AssetLineage,
   CharacterSummary,
   GenerateAssetInput,
@@ -150,6 +151,8 @@ export const api = {
   assets: {
     list: (projectId: string, params: { kind?: string; q?: string; tag?: string; category?: string; character_id?: string } = {}) =>
       request<Asset[]>('GET', `/api/projects/${projectId}/assets${query(params)}`),
+    library: (params: { kind?: string; q?: string; tag?: string; category?: string; character_id?: string } = {}) =>
+      request<AssetLibrary>('GET', `/api/asset-library${query(params)}`),
     detail: (assetId: string) => request<AssetDetail>('GET', `/api/assets/${assetId}`),
     lineage: (assetId: string) => request<AssetLineage>('GET', `/api/assets/${assetId}/lineage`),
     update: (

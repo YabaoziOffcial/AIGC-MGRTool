@@ -197,6 +197,20 @@ export interface AssetDetail extends Asset {
   lineage: AssetLineage;
 }
 
+/** 跨项目资产库：一个项目一组 */
+export interface AssetLibraryGroup {
+  project_id: ID;
+  project_name: string;
+  assets: Asset[];
+  updated_at: Millis;
+  counts: { total: number; by_kind: Record<string, number> };
+}
+
+export interface AssetLibrary {
+  groups: AssetLibraryGroup[];
+  total: number;
+}
+
 /* ───────────────────────── 剧集 / 分镜 ───────────────────────── */
 
 export interface Chapter {
