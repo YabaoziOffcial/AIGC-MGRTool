@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 叙光 Studio · MCP 服务（stdio）
+ * AIGC管理工具 · MCP 服务（stdio）
  * 不直接读写数据库，全部通过本地 REST API 控制平台。
  *
  * 配置：
@@ -271,7 +271,7 @@ async function api(method, pathname, body, raw = false) {
       body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch (err) {
-    throw new Error(`无法连接叙光 Studio（${BASE}）：${err.message}。请先启动应用（启动叙光Studio.bat 或 npm run dev）。`);
+    throw new Error(`无法连接 AIGC管理工具（${BASE}）：${err.message}。请先启动应用（启动AIGC管理工具.bat 或 npm run dev）。`);
   }
   const text = await response.text();
   let data = null;
@@ -291,7 +291,7 @@ async function resolveProject(args = {}) {
   if (args.project_id) return args.project_id;
   if (DEFAULT_PROJECT) return DEFAULT_PROJECT;
   const projects = await api('GET', '/api/projects');
-  if (!Array.isArray(projects) || !projects.length) throw new Error('没有项目，请先在叙光 Studio 创建项目');
+  if (!Array.isArray(projects) || !projects.length) throw new Error('没有项目，请先在 AIGC管理工具 创建项目');
   return projects[0].id;
 }
 
@@ -650,9 +650,9 @@ async function handle(request) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'xuguang-studio-mcp', version: SERVER_VERSION },
+          serverInfo: { name: 'aigc-mgr-tool-mcp', version: SERVER_VERSION },
           instructions:
-            '叙光 Studio 本地漫剧制片台 MCP。先用 list_projects 指定项目；generate_asset 可生成角色定妆照/场景/道具（wait=true 返回资产 URL），generate_shot_image 先出静帧，再用 generate_shot_video + first_frame_version_id 图生视频。所有写操作直接落在本地项目里。',
+            'AIGC管理工具 本地漫剧制片台 MCP。先用 list_projects 指定项目；generate_asset 可生成角色定妆照/场景/道具（wait=true 返回资产 URL），generate_shot_image 先出静帧，再用 generate_shot_video + first_frame_version_id 图生视频。所有写操作直接落在本地项目里。',
         },
       });
     }
@@ -686,4 +686,4 @@ rl.on('line', (line) => {
   }
   void handle(request);
 });
-process.stderr.write(`[xuguang-mcp] 已启动，API: ${BASE}${DEFAULT_PROJECT ? `，默认项目: ${DEFAULT_PROJECT}` : ''}\n`);
+process.stderr.write(`[aigc-mgr-tool-mcp] 已启动，API: ${BASE}${DEFAULT_PROJECT ? `，默认项目: ${DEFAULT_PROJECT}` : ''}\n`);

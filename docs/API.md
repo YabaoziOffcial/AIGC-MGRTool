@@ -1,4 +1,4 @@
-# API 参考 · 叙光 Studio
+# API 参考 · AIGC管理工具
 
 所有接口都以 `/api` 开头，返回 JSON。错误统一为：
 

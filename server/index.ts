@@ -24,8 +24,8 @@ startTaskEngine();
 const server = createServer();
 
 server.listen(SERVER_PORT, SERVER_HOST, () => {
-  logLine('info', 'boot', `叙光 Studio 服务已启动：http://${SERVER_HOST}:${SERVER_PORT}`);
-  console.log(`\n  叙光 Studio · 本地 AIGC 短剧制片台\n  API      http://${SERVER_HOST}:${SERVER_PORT}/api/health\n  开发前端 http://127.0.0.1:5199\n`);
+  logLine('info', 'boot', `AIGC管理工具 服务已启动：http://${SERVER_HOST}:${SERVER_PORT}`);
+  console.log(`\n  AIGC管理工具 · 本地 AI 短剧制片台\n  API      http://${SERVER_HOST}:${SERVER_PORT}/api/health\n  开发前端 http://127.0.0.1:5199\n`);
 });
 
 let shuttingDown = false;

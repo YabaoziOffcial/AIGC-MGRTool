@@ -148,7 +148,7 @@ export class ComfyAdapter implements ModelAdapter {
 
   private async uploadImage(data: Buffer, ext: string): Promise<string> {
     const form = new FormData();
-    form.append('image', new Blob([new Uint8Array(data)], { type: mimeOf(ext, 'image/png') }), `xuguang-ref-${Date.now()}.${ext || 'png'}`);
+    form.append('image', new Blob([new Uint8Array(data)], { type: mimeOf(ext, 'image/png') }), `aigc-mgr-tool-ref-${Date.now()}.${ext || 'png'}`);
     form.append('overwrite', 'true');
     let response: Response;
     try {
@@ -182,7 +182,7 @@ export class ComfyAdapter implements ModelAdapter {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: workflow, client_id: `xuguang-${Date.now()}` }),
+        body: JSON.stringify({ prompt: workflow, client_id: `aigc-mgr-tool-${Date.now()}` }),
       },
       60_000,
     );

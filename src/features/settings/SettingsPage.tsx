@@ -484,7 +484,7 @@ function AboutTab({ boot }: { boot: AppBootstrap | null }) {
       <section className="panel pad about-card">
         <div className="about-mark"><Sparkles size={22} /></div>
         <div>
-          <h2>叙光 Studio</h2>
+          <h2>AIGC管理工具</h2>
           <p className="muted">本地优先的 AIGC 短剧制片台 · v{boot?.app.version ?? '0.1.0'}</p>
         </div>
       </section>

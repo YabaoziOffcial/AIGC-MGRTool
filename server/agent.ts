@@ -316,7 +316,7 @@ export function ruleReply(text: string): AgentReply {
 
 function systemPrompt(context: string): string {
   return [
-    '你是本地 AIGC 短剧制片台「叙光 Studio」的画布助手。',
+    '你是本地 AIGC 短剧制片台「AIGC管理工具」的画布助手。',
     '你能做的是「规划画布动作」，不要假装执行。',
     context,
     '',

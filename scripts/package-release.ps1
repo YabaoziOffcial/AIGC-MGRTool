@@ -1,8 +1,8 @@
-# 叙光 Studio · 便携版打包脚本
+﻿# AIGC管理工具 · 便携版打包脚本
 # 用法（在仓库根目录）：
 #   pwsh scripts/package-release.ps1 -Version 0.1.0
 # 产物：
-#   _release/xuguang-studio-v0.1.0-win64.zip   内置 Node 运行时，双击即用
+#   _release/aigc-mgr-tool-v0.1.0-win64.zip   内置 Node 运行时，双击即用
 #   _release/AIGC-MGRTool-v0.1.0-source.zip    源码
 #   _release/SHA256SUMS.txt
 param(
@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if (-not $OutDir) { $OutDir = Join-Path $repo "_release" }
-$pkgName = "xuguang-studio-v$Version-win64"
+$pkgName = "aigc-mgr-tool-v$Version-win64"
 $stage = Join-Path $OutDir $pkgName
 
 Write-Host "==> 构建前端" -ForegroundColor Cyan
@@ -55,9 +55,9 @@ setlocal
 cd /d "%~dp0"
 set "AIGC_DATA_DIR=%~dp0data"
 set "PORT=4317"
-title 叙光 Studio · 本地 AIGC 短剧制片台
+title AIGC管理工具 · 本地 AI 短剧制片台
 echo.
-echo   叙光 Studio · 本地 AIGC 短剧制片台
+echo   AIGC管理工具 · 本地 AI 短剧制片台
 echo   ==================================
 echo   正在启动，浏览器会自动打开...
 echo   地址: http://127.0.0.1:4317
@@ -74,17 +74,17 @@ echo.
 echo   服务已停止。按任意键关闭窗口。
 pause >nul
 '@
-[IO.File]::WriteAllText((Join-Path $stage "启动叙光Studio.bat"), $launcher, (New-Object System.Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText((Join-Path $stage "启动AIGC管理工具.bat"), $launcher, (New-Object System.Text.UTF8Encoding($false)))
 
 $readme = @"
-叙光 Studio · 本地 AIGC 短剧制片台  v$Version
+AIGC管理工具 · 本地 AI 短剧制片台  v$Version
 ================================================
 
 一款本地优先的 AIGC 短剧创作管理工具：剧本 → 资产 → 分镜 → 无限画布 → 交付。
 绿色便携版，无需安装、无需登录、无需联网（生成内容由内置演示引擎产出）。
 
 【怎么用】
-1. 双击「启动叙光Studio.bat」。
+1. 双击「启动AIGC管理工具.bat」。
 2. 等待约 2 秒，浏览器会自动打开 http://127.0.0.1:4317
    （如果没有自动打开，请手动在浏览器访问这个地址）。
 3. 首次启动会自动创建示例项目「雨夜追光」：2 集剧本、15 条分镜、
@@ -104,7 +104,7 @@ $readme = @"
 
 【MCP / Agent 控制】
   本包内置 MCP 服务：mcp\server.mjs（零依赖，通过本机 API 控制平台）。
-  先启动叙光 Studio，再在 MCP 客户端配置：
+  先启动 AIGC管理工具，再在 MCP 客户端配置：
     command = 本目录\node.exe
     args    = ["本目录\mcp\server.mjs"]
     env     = { "AIGC_BASE_URL": "http://127.0.0.1:4317" }

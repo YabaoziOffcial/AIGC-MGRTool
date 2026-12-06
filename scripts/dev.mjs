@@ -39,7 +39,7 @@ function shutdown(code = 0) {
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
-console.log('\n  叙光 Studio · 本地开发模式');
+console.log('\n  AIGC管理工具 · 本地开发模式');
 console.log('  API   http://127.0.0.1:4317');
 console.log('  Web   http://127.0.0.1:5199\n');
 

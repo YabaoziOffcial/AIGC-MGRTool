@@ -130,9 +130,9 @@ function serveDist(url: URL, res: http.ServerResponse): void {
     return;
   }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(`<!doctype html><meta charset="utf-8"><title>叙光 Studio</title>
+  res.end(`<!doctype html><meta charset="utf-8"><title>AIGC管理工具</title>
   <body style="font-family:system-ui;background:#0d0d12;color:#ececf3;padding:48px;line-height:1.8">
-  <h1 style="font-weight:600">叙光 Studio 服务已启动</h1>
+  <h1 style="font-weight:600">AIGC管理工具 服务已启动</h1>
   <p>前端尚未构建。开发模式请访问 Vite：<code style="color:#a48bff">http://127.0.0.1:5199</code></p>
   <p>生产模式请先运行 <code style="color:#a48bff">npm run build</code>，再刷新本页。</p>
   <p style="color:#8b8b9a">API 健康检查：<a style="color:#22d3ee" href="/api/health">/api/health</a></p>

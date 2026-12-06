@@ -1,4 +1,4 @@
-# 叙光 Studio · 本地 AIGC 短剧制片台
+# AIGC管理工具 · 本地 AI 短剧制片台
 
 > 把「剧本 → 资产 → 分镜 → 画布 → 成片」装进一个本地应用。项目即文件夹，数据库只存指针，任务队列重启可对账。
 > 基于《见述本地平台 · 设计包 v1.0》实现，是一个**可直接运行**的本地优先版本（AIGC-MGRTool）。
@@ -24,7 +24,7 @@
 
 | 产物 | 适用 | 说明 |
 |---|---|---|
-| `xuguang-studio-v0.8.0-win64.zip` | Windows 10 / 11 x64 | 内置 Node 运行时，解压后双击「启动叙光Studio.bat」即用 |
+| `aigc-mgr-tool-v0.8.0-win64.zip` | Windows 10 / 11 x64 | 内置 Node 运行时，解压后双击「启动AIGC管理工具.bat」即用 |
 | `AIGC-MGRTool-v0.8.0-source.zip` | 任意平台 | 源码包，按下方「30 秒跑起来」使用 |
 | `SHA256SUMS.txt` | — | 校验下载文件 |
 

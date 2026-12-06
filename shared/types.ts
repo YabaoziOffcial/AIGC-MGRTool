@@ -1,5 +1,5 @@
 /**
- * 叙光 Studio · 共享数据契约
+ * AIGC管理工具 · 共享数据契约
  * server 与 client 共用同一份类型，字段命名与 docs/schema.sql 完全一致（snake_case）。
  * 原则：库只存指针，二进制落盘；引用是活的，快照是冻的；时间戳统一 UTC 毫秒。
  */

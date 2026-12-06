@@ -1,10 +1,10 @@
-# 叙光 Studio MCP（Agent 控制接口）
+# AIGC管理工具 MCP（Agent 控制接口）
 
-`mcp/server.mjs` 是一个零依赖的 **MCP stdio 服务**，把叙光 Studio 的本地 REST API 包装成 Agent 可调用的工具。它不直接碰数据库，所有操作都通过本机 `http://127.0.0.1:4317` 完成，因此和 UI 看到的数据完全一致。
+`mcp/server.mjs` 是一个零依赖的 **MCP stdio 服务**，把 AIGC管理工具的本地 REST API 包装成 Agent 可调用的工具。它不直接碰数据库，所有操作都通过本机 `http://127.0.0.1:4317` 完成，因此和 UI 看到的数据完全一致。
 
 ## 启动顺序
 
-1. 先启动叙光 Studio（便携版双击「启动叙光Studio.bat」，或开发模式 `npm run dev`）。
+1. 先启动 AIGC管理工具（便携版双击「启动AIGC管理工具.bat」，或开发模式 `npm run dev`）。
 2. 在 MCP 客户端里配置下面的命令；客户端会拉起 `mcp/server.mjs`。
 
 服务端进程会常驻，等待 MCP 客户端通过 stdin 发送 JSON-RPC。
@@ -16,7 +16,7 @@
 ```json
 {
   "mcpServers": {
-    "xuguang-studio": {
+    "aigc-mgr-tool": {
       "command": "node",
       "args": ["C:\\\\path\\\\to\\\\AIGC-MGRTool\\\\mcp\\\\server.mjs"],
       "env": {
@@ -33,9 +33,9 @@
 ```json
 {
   "mcpServers": {
-    "xuguang-studio": {
-      "command": "C:\\\\xuguang-studio\\\\node.exe",
-      "args": ["C:\\\\xuguang-studio\\\\mcp\\\\server.mjs"],
+    "aigc-mgr-tool": {
+      "command": "C:\\\\aigc-mgr-tool\\\\node.exe",
+      "args": ["C:\\\\aigc-mgr-tool\\\\mcp\\\\server.mjs"],
       "env": { "AIGC_BASE_URL": "http://127.0.0.1:4317" }
     }
   }
@@ -45,7 +45,7 @@
 ### Codex / TOML 风格
 
 ```toml
-[mcp_servers.xuguang]
+[mcp_servers.aigc-mgr-tool]
 command = "node"
 args = ["C:/path/to/AIGC-MGRTool/mcp/server.mjs"]
 env = { AIGC_BASE_URL = "http://127.0.0.1:4317", AIGC_PROJECT_ID = "prj_xxxxxxxx" }
@@ -74,7 +74,7 @@ env = { AIGC_BASE_URL = "http://127.0.0.1:4317", AIGC_PROJECT_ID = "prj_xxxxxxxx
 
 ## 示例对话
 
-> “在叙光里找到林见夏这个角色，给她生成 2 张定妆照，保持角色一致，生成完后把图片给我看。”
+> “在 AIGC 管理工具里找到林见夏这个角色，给她生成 2 张定妆照，保持角色一致，生成完后把图片给我看。”
 
 Agent 会调用：
 1. `list_characters` 找 `character_id` 与 `canonical_asset_id`
@@ -89,6 +89,6 @@ Agent 会调用：
 
 ## 注意
 
-- MCP 服务只监听 stdio，不额外开端口；安全边界等同本机叙光 Studio（仅 127.0.0.1、无鉴权）。不要把它暴露到公网。
+- MCP 服务只监听 stdio，不额外开端口；安全边界等同本机 AIGC管理工具（仅 127.0.0.1、无鉴权）。不要把它暴露到公网。
 - 生成任务仍受任务队列并发、模型配置与额度限制；未配置真实模型时会用演示引擎生成占位素材并明确标注。
 - 参考图一致性依赖所选模型/工作流支持图片输入：ComfyUI 工作流里需要 `LoadImage` + `{{reference_image}}`（或 `{{first_frame}}`）占位符；云端通道走图生图/参考图请求。

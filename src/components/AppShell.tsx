@@ -156,7 +156,7 @@ function Sidebar() {
           <Sparkles size={14} />
         </div>
         <div className="brand-text">
-          <b>叙光 Studio</b>
+          <b>AIGC管理工具</b>
           <span>AIGC STORY DESK</span>
         </div>
       </div>

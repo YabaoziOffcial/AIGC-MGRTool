@@ -1,4 +1,4 @@
--- 叙光 Studio · 统一 DDL（由 server/schema.ts 生成）
+-- AIGC管理工具 · 统一 DDL（由 server/schema.ts 生成）
 -- 设计原则：库只存指针；引用是活的、快照是冻的；排序整数；时间戳 UTC 毫秒
 
 PRAGMA journal_mode = WAL;

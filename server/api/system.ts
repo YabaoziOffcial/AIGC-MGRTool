@@ -233,7 +233,7 @@ export function registerSystemRoutes(): void {
           entries.push({ name: `projects/${projectId}/error.txt`, data: String((err as Error).message) });
         }
       }
-      entries.push({ name: 'info.txt', data: `叙光 Studio ${APP_VERSION}\nNode ${process.version}\n数据目录 ${DATA_DIR}\n端口 ${SERVER_PORT}\n生成时间 ${stamp.toISOString()}\n` });
+      entries.push({ name: 'info.txt', data: `AIGC管理工具 ${APP_VERSION}\nNode ${process.version}\n数据目录 ${DATA_DIR}\n端口 ${SERVER_PORT}\n生成时间 ${stamp.toISOString()}\n` });
       const buffer = createZip(entries);
       const target = path.join(outDir, name);
       fs.writeFileSync(target, buffer);

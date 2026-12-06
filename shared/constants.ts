@@ -7,7 +7,7 @@ import type {
   StylePreset,
 } from './types.ts';
 
-export const APP_NAME = '叙光 Studio';
+export const APP_NAME = 'AIGC管理工具';
 export const APP_TAGLINE = '本地 AIGC 短剧制片台';
 export const APP_VERSION = '0.8.0';
 
@@ -21,7 +21,7 @@ export const MODELS: ModelSpec[] = [
   {
     key: 'demo-img',
     name: '演示分镜图引擎',
-    vendor: '叙光内置',
+    vendor: 'AIGC 内置',
     kind: 'image',
     channel: 'local',
     status: 'demo',
@@ -85,7 +85,7 @@ export const MODELS: ModelSpec[] = [
   {
     key: 'demo-vid',
     name: '演示动态引擎',
-    vendor: '叙光内置',
+    vendor: 'AIGC 内置',
     kind: 'video',
     channel: 'local',
     status: 'demo',

@@ -151,7 +151,7 @@ export function updateProjectJson(projectId: string): void {
       duration_sec: project.default_duration_sec,
     },
     schema_version: SCHEMA_VERSION,
-    app: '叙光 Studio',
+    app: 'AIGC管理工具',
     created_at: project.created_at,
     updated_at: now(),
   };

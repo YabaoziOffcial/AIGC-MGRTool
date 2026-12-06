@@ -137,7 +137,7 @@ function animaticHtml(opts: {
 </style></head>
 <body>
 <header>
-  <div class="brand">叙光 <span>STUDIO</span> · 动态分镜</div>
+  <div class="brand">AIGC <span>MANAGER</span> · 动态分镜</div>
   <div class="meta">${escapeHtml(opts.projectName)} · 导出于 ${opts.exportedAt}</div>
   <div class="spacer"></div>
   <div class="tag">Animatic 粗剪 · 确认节奏用</div>
@@ -159,7 +159,7 @@ function animaticHtml(opts: {
   <div class="time" id="time">00:00 / 00:00</div>
 </div>
 <div class="list" id="list"></div>
-<footer>由叙光 Studio 导出 · 分镜图为演示渲染产物；正式成片请接入模型后合成 mp4。</footer>
+<footer>由 AIGC管理工具导出 · 分镜图为演示渲染产物；正式成片请接入模型后合成 mp4。</footer>
 <script>
 const shots = ${data};
 const total = shots.reduce((s, x) => s + x.dur, 0);

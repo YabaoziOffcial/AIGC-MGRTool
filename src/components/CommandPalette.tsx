@@ -298,7 +298,7 @@ export function CommandPalette() {
           </span>
           <span className="spacer" />
           <span className="row" style={{ gap: 5 }}>
-            <Sparkles size={12} /> 叙光 Studio
+            <Sparkles size={12} /> AIGC管理工具
           </span>
         </div>
       </div>
